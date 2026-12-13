@@ -1,22 +1,25 @@
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, Platform, Pressable, Text, TextInput, View } from 'react-native'
 import { useMemo, useState } from 'react'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { deleteDoc, doc } from 'firebase/firestore'
-import { confirmAsync, firestoreErrorMessage, showMessage } from '../../../utils/feedback'
-import { db } from '../../../firebase/config'
+import { confirmAsync, firestoreErrorMessage, showMessage } from '../../utils/feedback'
+import { db } from '../../firebase/config'
 import { router } from 'expo-router'
-import { useAuth } from '../../../context/AuthContext'
-import useSubscriptions from '../../../hooks/useSubscriptions'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { useAuth } from '../../context/AuthContext'
+import useSubscriptions from '../../hooks/useSubscriptions'
 import {
   cycleLabel,
   cycleSuffix,
   formatMoney,
   formatShortDate,
-} from '../../../utils/subscriptions'
-import { makeStyles, useTheme } from '../../../context/ThemeContext'
-import { avatarColors } from '../../../constants/theme'
-import { useT } from '../../../context/LanguageContext'
-import { categoryLabel, upper } from '../../../i18n'
+} from '../../utils/subscriptions'
+import { makeStyles, useTheme } from '../../context/ThemeContext'
+import SubscriptionAvatar from '../../components/SubscriptionAvatar'
+import Animated from 'react-native-reanimated'
+import { enterUp, exitFade, listLayout } from '../../constants/motion'
+import { useT } from '../../context/LanguageContext'
+import { categoryLabel, upper } from '../../i18n'
 
 const ALL = 'All'
 const CATEGORIES = [ALL, 'Streaming', 'Music', 'Software']
@@ -43,9 +46,7 @@ const SearchIcon = () => {
 
 const SubscriptionCard = ({ item, onPress, onLongPress }) => {
   const styles = useStyles()
-  const { colors, dark } = useTheme()
   const { t } = useT()
-  const avatar = avatarColors(item, dark, colors)
   return (
     <Pressable
       onPress={onPress}
@@ -55,8 +56,8 @@ const SubscriptionCard = ({ item, onPress, onLongPress }) => {
       accessibilityHint={t('subscriptions.cardHint')}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
-      <View style={[styles.avatar, { backgroundColor: avatar.bg }]}>
-        <Text style={[styles.avatarText, { color: avatar.fg }]}>{item.name.charAt(0)}</Text>
+      <View style={styles.avatar}>
+        <SubscriptionAvatar sub={item} size={40} radius={20} />
       </View>
       <View style={styles.cardBody}>
         <Text style={styles.cardTitle} numberOfLines={1}>{item.name}</Text>
@@ -127,15 +128,17 @@ const Subscriptions = () => {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>{t('subscriptions.title')}</Text>
+          {/* Opened from Home → View all; goes back there (or to Home after a deep link). */}
           <Pressable
-            onPress={() => router.push('/add-subscription')}
-            hitSlop={8}
-            accessibilityLabel={t('common.addSubscription')}
-            style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel={t('common.goBack')}
+            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           >
-            <Text style={styles.addButtonText}>+</Text>
+            <Ionicons name="chevron-back" size={22} color={colors.ink} />
           </Pressable>
+          <Text style={styles.title}>{t('subscriptions.title')}</Text>
         </View>
         <Text style={styles.subtitle}>
           {t('subscriptions.summary', { count: subscriptions.length, total })}
@@ -193,16 +196,19 @@ const Subscriptions = () => {
         </View>
       </View>
 
-      <FlatList
+      <Animated.FlatList
         data={visible}
+        itemLayoutAnimation={listLayout} // rows slide into place when one is deleted
         keyExtractor={(item) => item.id}
         extraData={lang} // re-render rows when the language changes
-        renderItem={({ item }) => (
-          <SubscriptionCard
-            item={item}
-            onPress={() => openEdit(item)}
-            onLongPress={() => showActions(item)}
-          />
+        renderItem={({ item, index }) => (
+          <Animated.View entering={enterUp(index)} exiting={exitFade}>
+            <SubscriptionCard
+              item={item}
+              onPress={() => openEdit(item)}
+              onLongPress={() => showActions(item)}
+            />
+          </Animated.View>
         )}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
@@ -236,27 +242,22 @@ const useStyles = makeStyles((c) => ({
   },
   titleRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+  },
+  backButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: c.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
     color: c.ink,
     fontWeight: '700',
     fontSize: 32,
-  },
-  addButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: c.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addButtonText: {
-    color: c.ivory,
-    fontSize: 22,
-    fontWeight: '500',
-    lineHeight: 24,
   },
   subtitle: {
     color: c.stone,
@@ -379,16 +380,7 @@ const useStyles = makeStyles((c) => ({
     opacity: 0.7,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginRight: 14,
-  },
-  avatarText: {
-    fontSize: 16,
-    fontWeight: '700',
   },
   cardBody: {
     flex: 1,

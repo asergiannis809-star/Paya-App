@@ -1,5 +1,6 @@
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { router } from 'expo-router'
@@ -12,11 +13,20 @@ import {
   sumByCurrency,
 } from '../../../utils/subscriptions'
 import { makeStyles, useTheme } from '../../../context/ThemeContext'
-import { avatarColors } from '../../../constants/theme'
+import { useTabBarSpace } from '../../../constants/layout'
+import SubscriptionAvatar from '../../../components/SubscriptionAvatar'
+import MoneyJar from '../../../components/MoneyJar'
+import NotificationsPanel from '../../../components/NotificationsPanel'
+import InfoBubble from '../../../components/InfoBubble'
+import useUserSettings from '../../../hooks/useUserSettings'
+import { pastReminders } from '../../../utils/reminders/plan'
+import Animated from 'react-native-reanimated'
+import { enterFade, enterUp } from '../../../constants/motion'
 import { useT } from '../../../context/LanguageContext'
 import { categoryLabel, locale, t, upper } from '../../../i18n'
 
 const UPCOMING_COUNT = 3
+const SEEN_KEY = 'paya.notificationsSeenAt'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // Muted colours for the "Where it goes" bar, in order of spend.
@@ -36,25 +46,24 @@ const relativeDay = (date, today) => {
   return t('home.inDays', { count: days })
 }
 
-// Sum of the payments that actually fall in a month, per currency.
-const monthTotals = (subs, year, month) =>
-  sumByCurrency(
-    subs.flatMap((s) =>
-      paymentsBetween(
-        s.firstDate,
-        s.cycle,
-        s.customDays,
-        new Date(year, month, 1),
-        new Date(year, month + 1, 0)
-      ).map(() => ({ amount: s.price, currency: s.currency }))
-    )
+// Every payment that falls in a month: [{ amount, currency, date }].
+const monthPayments = (subs, year, month) =>
+  subs.flatMap((s) =>
+    paymentsBetween(
+      s.firstDate,
+      s.cycle,
+      s.customDays,
+      new Date(year, month, 1),
+      new Date(year, month + 1, 0)
+    ).map((date) => ({ amount: s.price, currency: s.currency, date }))
   )
+
+// Sum of the payments that actually fall in a month, per currency.
+const monthTotals = (subs, year, month) => sumByCurrency(monthPayments(subs, year, month))
 
 const UpcomingRow = ({ sub, today }) => {
   const styles = useStyles()
-  const { colors, dark } = useTheme()
   const { t } = useT()
-  const avatar = avatarColors(sub, dark, colors)
   return (
     <Pressable
       onPress={() => router.push(`/edit-subscription/${sub.id}`)}
@@ -62,8 +71,8 @@ const UpcomingRow = ({ sub, today }) => {
       accessibilityHint={t('common.openSubscription')}
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
     >
-      <View style={[styles.avatar, { backgroundColor: avatar.bg }]}>
-        <Text style={[styles.avatarText, { color: avatar.fg }]}>{sub.name.charAt(0)}</Text>
+      <View style={styles.avatar}>
+        <SubscriptionAvatar sub={sub} size={40} radius={12} />
       </View>
       <View style={styles.cardBody}>
         <Text style={styles.cardTitle} numberOfLines={1}>{sub.name}</Text>
@@ -80,9 +89,33 @@ const UpcomingRow = ({ sub, today }) => {
 export default function Home() {
   const { colors } = useTheme()
   const styles = useStyles()
+  const tabSpace = useTabBarSpace() // room for the floating tab bar
   const { t } = useT()
   const { subscriptions, loading, error } = useSubscriptions()
+  const { settings } = useUserSettings()
   const today = startOfDay(new Date())
+
+  // Bell → panel of recent reminders. `seenAt` (saved on the device) is when the panel was
+  // last opened; reminders after it count as new and show a dot on the bell.
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [seenAt, setSeenAt] = useState(null)
+  useEffect(() => {
+    AsyncStorage.getItem(SEEN_KEY)
+      .then((v) => setSeenAt(v ? Number(v) : 0))
+      .catch(() => setSeenAt(0))
+  }, [])
+  const recentReminders = useMemo(
+    () => (settings.remindersEnabled ? pastReminders(subscriptions) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed per day
+    [subscriptions, settings.remindersEnabled, today.getDate()]
+  )
+  const hasNew = seenAt !== null && recentReminders.some((r) => r.at.getTime() > seenAt)
+  const closePanel = () => {
+    setPanelOpen(false)
+    const now = Date.now()
+    setSeenAt(now)
+    AsyncStorage.setItem(SEEN_KEY, String(now)).catch(() => {})
+  }
   const year = today.getFullYear()
   const month = today.getMonth()
 
@@ -99,6 +132,22 @@ export default function Home() {
       .map(([code, sum]) => formatMoney(sum, code))
 
     const diff = (thisMonth[main] ?? 0) - (lastMonth[main] ?? 0)
+
+    // The jar: holds last month's total and fills with what's been paid so far this month.
+    // With no last month yet (new user), it holds this month's expected total instead.
+    const paidSoFar =
+      sumByCurrency(monthPayments(subscriptions, year, month).filter((p) => p.date <= today))[
+        main
+      ] ?? 0
+    const last = lastMonth[main] ?? 0
+    const reference = last > 0 ? last : thisMonth[main] ?? 0
+    const jar = {
+      paid: paidSoFar,
+      reference,
+      hasLastMonth: last > 0,
+      fill: reference > 0 ? paidSoFar / reference : 0,
+      over: last > 0 && paidSoFar > last ? paidSoFar - last : 0,
+    }
 
     const upcoming = subscriptions
       .filter((s) => s.nextDate)
@@ -120,10 +169,12 @@ export default function Home() {
         color: CATEGORY_COLORS[Math.min(i, CATEGORY_COLORS.length - 1)],
       }))
 
-    return { main, total: thisMonth[main] ?? 0, others, diff, upcoming, categories }
-  }, [subscriptions, year, month])
+    return { main, total: thisMonth[main] ?? 0, others, diff, upcoming, categories, jar }
+    // `today` only changes with the date, so the day is enough to recompute.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subscriptions, year, month, today.getDate()])
 
-  const { main, total, others, diff, upcoming, categories } = summary
+  const { main, total, others, diff, upcoming, categories, jar } = summary
   const diffText =
     Math.abs(diff) < 0.005
       ? t('home.sameAsLast')
@@ -133,49 +184,93 @@ export default function Home() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: tabSpace }]}>
         <View style={styles.topRow}>
-          <Text style={styles.dateLabel}>{upper(formatHeaderDate(today))}</Text>
+          <Text style={styles.dateLabel}>{upper(t('home.todayIs'))}</Text>
           <Pressable
-            onPress={() => router.push('/settings')}
+            onPress={() => setPanelOpen(true)}
             hitSlop={10}
-            accessibilityLabel={t('home.reminderSettings')}
+            accessibilityRole="button"
+            accessibilityLabel={t('notifications.openPanel')}
+            accessibilityHint={hasNew ? t('notifications.newDot') : undefined}
             style={({ pressed }) => pressed && styles.pressed}
           >
             <Ionicons name="notifications-outline" size={22} color={colors.ink} />
+            {hasNew && <View style={styles.bellDot} />}
           </Pressable>
         </View>
-        <Text style={styles.title}>{t('home.title')}</Text>
+        {/* Today's date as the page title */}
+        <Text style={styles.title}>{formatHeaderDate(today)}</Text>
 
-        {/* This month */}
-        <View style={styles.hero}>
-          <Text style={styles.heroLabel}>{t('home.thisMonth')}</Text>
+        {/* This month: a jar that fills up compared with last month */}
+        <Animated.View entering={enterUp(0)} style={styles.hero}>
           {loading ? (
-            <ActivityIndicator color={colors.heroText} style={styles.heroLoading} />
+            <ActivityIndicator color={colors.ink} style={styles.heroLoading} />
           ) : (
             <>
-              <Text style={styles.heroAmount} numberOfLines={1} adjustsFontSizeToFit>
-                {formatMoney(total, main)}
-              </Text>
-              {others.length > 0 && (
-                <Text style={styles.heroOthers}>+ {others.join(' + ')}</Text>
-              )}
-              {subscriptions.length > 0 && (
-                <View style={styles.pill}>
-                  <Ionicons
-                    name={diff < 0 ? 'trending-down' : 'trending-up'}
-                    size={12}
-                    color={colors.accent}
-                  />
-                  <Text style={styles.pillText}>{diffText}</Text>
+              {/* The jar is the centrepiece of Home, with the percentage underneath */}
+              <View style={styles.jarStack}>
+                <MoneyJar
+                  width={170}
+                  fill={jar.fill}
+                  overflow={jar.over > 0}
+                  sound={settings.soundsEnabled}
+                  accessibilityLabel={t('home.jarA11y', {
+                    percent: Math.round(jar.fill * 100),
+                    paid: formatMoney(jar.paid, main),
+                    reference: formatMoney(jar.reference, main),
+                  })}
+                />
+                <View style={styles.jarText}>
+                  <Text style={styles.jarPercent}>{Math.round(jar.fill * 100)}%</Text>
+                  <Text style={styles.jarCaption}>
+                    {t(jar.hasLastMonth ? 'home.jarOfLast' : 'home.jarOfThis')}
+                  </Text>
                 </View>
-              )}
-              <Text style={styles.heroFooter}>
-                {t('home.activeSubs', { count: subscriptions.length })}
-              </Text>
+              </View>
+              {/* ⓘ in the corner: the details open in a bubble */}
+              <InfoBubble
+                accessibilityLabel={t('home.detailsA11y')}
+                style={styles.infoButton}
+              >
+                <View style={styles.heroBody}>
+                  <Text style={styles.heroLabel}>{t('home.thisMonth')}</Text>
+                  <Text style={styles.heroAmount} numberOfLines={1} adjustsFontSizeToFit>
+                    {formatMoney(jar.paid, main)}
+                  </Text>
+                  <Text style={styles.heroSub}>
+                    {t('home.paidSoFar')}{' '}
+                    {t(jar.hasLastMonth ? 'home.ofLastMonth' : 'home.ofThisMonth', {
+                      amount: formatMoney(jar.reference, main),
+                    })}
+                  </Text>
+                  {jar.over > 0 && (
+                    <Text style={styles.heroOver}>
+                      {t('home.overLastMonth', { amount: formatMoney(jar.over, main) })}
+                    </Text>
+                  )}
+                  {/* Only meaningful once there's a last month to compare with. */}
+                  {jar.hasLastMonth && (
+                    <View style={styles.pill}>
+                      <Ionicons
+                        name={diff < 0 ? 'trending-down' : 'trending-up'}
+                        size={12}
+                        color={colors.accent}
+                      />
+                      <Text style={styles.pillText} numberOfLines={2}>{diffText}</Text>
+                    </View>
+                  )}
+                  <Text style={styles.heroFooter}>
+                    {t('home.dueThisMonth', { amount: formatMoney(total, main) })}
+                    {others.length > 0 ? ` + ${others.join(' + ')}` : ''}
+                    {' · '}
+                    {t('home.activeSubs', { count: subscriptions.length })}
+                  </Text>
+                </View>
+              </InfoBubble>
             </>
           )}
-        </View>
+        </Animated.View>
 
         {/* Upcoming */}
         <View style={styles.sectionRow}>
@@ -192,15 +287,17 @@ export default function Home() {
           <Text style={styles.empty}>{t('home.empty')}</Text>
         ) : (
           <View style={styles.list}>
-            {upcoming.map((s) => (
-              <UpcomingRow key={s.id} sub={s} today={today} />
+            {upcoming.map((s, i) => (
+              <Animated.View key={s.id} entering={enterUp(i + 1)}>
+                <UpcomingRow sub={s} today={today} />
+              </Animated.View>
             ))}
           </View>
         )}
 
         {/* Where it goes */}
         {categories.length > 0 && (
-          <>
+          <Animated.View entering={enterFade(300)}>
             <Text style={[styles.sectionTitle, styles.whereTitle]}>{t('home.whereItGoes')}</Text>
             <View style={styles.bar}>
               {categories.map((c) => (
@@ -220,17 +317,17 @@ export default function Home() {
                 </View>
               ))}
             </View>
-          </>
+          </Animated.View>
         )}
       </ScrollView>
 
-      <Pressable
-        onPress={() => router.push('/add-subscription')}
-        accessibilityLabel={t('common.addSubscription')}
-        style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
-      >
-        <Ionicons name="add" size={28} color={colors.ivory} />
-      </Pressable>
+      <NotificationsPanel
+        visible={panelOpen}
+        onClose={closePanel}
+        items={recentReminders}
+        seenAt={seenAt}
+        remindersEnabled={settings.remindersEnabled}
+      />
     </SafeAreaView>
   )
 }
@@ -243,12 +340,24 @@ const useStyles = makeStyles((c) => ({
   content: {
     paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 96, // room for the + button
+    paddingBottom: 32,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  // Unread dot on the bell
+  bellDot: {
+    position: 'absolute',
+    top: 0,
+    right: 1,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: c.accent,
+    borderWidth: 1.5,
+    borderColor: c.ivory,
   },
   dateLabel: {
     color: c.stone,
@@ -264,31 +373,62 @@ const useStyles = makeStyles((c) => ({
   },
 
   // Hero card
+  // The jar: big and centred, sitting on the page (no card around it).
   hero: {
-    backgroundColor: c.hero,
-    borderWidth: 1,
-    borderColor: c.heroBorder,
-    borderRadius: 20,
-    padding: 20,
-    marginTop: 20,
+    alignItems: 'center',
+    paddingTop: 28,
+    paddingBottom: 12,
+    marginTop: 8,
   },
-  heroLabel: {
-    color: c.heroMuted,
-    fontSize: 13,
+  infoButton: {
+    position: 'absolute',
+    top: 8,
+    right: 0,
+  },
+  jarStack: {
+    alignItems: 'center',
+  },
+  jarText: {
+    alignItems: 'center',
+    marginTop: 16,
+  },
+  jarPercent: {
+    color: c.ink,
+    fontSize: 44,
+    fontWeight: '800',
+  },
+  jarCaption: {
+    color: c.stone,
+    fontSize: 14,
+    marginTop: 2,
   },
   heroLoading: {
-    marginVertical: 28,
+    marginVertical: 80,
+  },
+  // Details inside the ⓘ bubble
+  heroBody: {
+    alignItems: 'flex-start',
+  },
+  heroLabel: {
+    color: c.stone,
+    fontSize: 13,
   },
   heroAmount: {
-    color: c.heroText,
-    fontSize: 40,
+    color: c.ink,
+    fontSize: 28,
     fontWeight: '700',
-    marginTop: 6,
+    marginTop: 2,
   },
-  heroOthers: {
-    color: c.heroMuted,
+  heroSub: {
+    color: c.stone,
     fontSize: 13,
     marginTop: 2,
+  },
+  heroOver: {
+    color: c.error,
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 4,
   },
   pill: {
     flexDirection: 'row',
@@ -300,18 +440,20 @@ const useStyles = makeStyles((c) => ({
     backgroundColor: c.accentSoft,
     borderRadius: 999,
     paddingVertical: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     marginTop: 12,
+    maxWidth: '100%',
   },
   pillText: {
-    color: c.accent,
+    color: c.ink,
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
   },
   heroFooter: {
-    color: c.heroMuted,
-    fontSize: 13,
-    marginTop: 14,
+    color: c.stone,
+    fontSize: 12,
+    marginTop: 12,
   },
 
   // Sections
@@ -346,16 +488,7 @@ const useStyles = makeStyles((c) => ({
     paddingHorizontal: 14,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginRight: 14,
-  },
-  avatarText: {
-    fontSize: 16,
-    fontWeight: '700',
   },
   cardBody: {
     flex: 1,
@@ -425,23 +558,6 @@ const useStyles = makeStyles((c) => ({
     fontSize: 12,
   },
 
-  // Floating add button
-  fab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: c.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: c.shadow,
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
   pressed: {
     opacity: 0.7,
   },

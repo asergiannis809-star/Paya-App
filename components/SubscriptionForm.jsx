@@ -26,6 +26,9 @@ import { confirmAsync, firestoreErrorMessage } from '../utils/feedback'
 import useUserSettings from '../hooks/useUserSettings'
 import { useT } from '../context/LanguageContext'
 import { categoryLabel, paymentMethodLabel } from '../i18n'
+import SubscriptionAvatar from './SubscriptionAvatar'
+import Animated from 'react-native-reanimated'
+import { enterFade } from '../constants/motion'
 import { makeStyles, useTheme } from '../context/ThemeContext'
 
 const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({
@@ -38,6 +41,10 @@ const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({
  * - `initial`: existing values (edit mode) — dates as JS Dates.
  * - `onSubmit(data)`: saves the Firestore payload; should throw on failure.
  * - `onDelete()`: optional; shows a Delete button when given.
+ * - `header`: optional content under the subtitle (e.g. the Popular / Manual tabs).
+ * - `prefill`: optional { key, values } — when `key` changes, the form takes `values`
+ *   (name, price, currency, cycle, category, presetId). Used by the Popular tab.
+ * - `fieldsHidden`: hide the fields and buttons (Popular tab before a service is picked).
  */
 export default function SubscriptionForm({
   title,
@@ -46,6 +53,9 @@ export default function SubscriptionForm({
   initial = {},
   onSubmit,
   onDelete,
+  header,
+  prefill,
+  fieldsHidden = false,
 }) {
   const { colors } = useTheme()
   const styles = useStyles()
@@ -71,6 +81,25 @@ export default function SubscriptionForm({
   const [notes, setNotes] = useState(initial.notes ?? '')
   const [remind, setRemind] = useState(initial.reminder?.enabled ?? true)
   const [reminderDays, setReminderDays] = useState(initial.reminder?.daysBefore ?? 3)
+  // Set when the subscription came from the Popular list; shows the service's logo.
+  const [presetId, setPresetId] = useState(initial.presetId ?? null)
+
+  // Apply a pick from the Popular tab (or clear it when switching to Manual).
+  useEffect(() => {
+    if (!prefill) return
+    const v = prefill.values
+    setPresetId(v.presetId ?? null)
+    if (v.name !== undefined) setName(v.name)
+    if (v.price !== undefined) setPrice(v.price === '' ? '' : String(v.price))
+    if (v.currency) {
+      currencyTouched.current = true
+      setCurrency(v.currency)
+    }
+    if (v.cycle) setCycle(v.cycle)
+    if (v.category !== undefined) setCategory(v.category)
+    setError('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill?.key])
 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(null) // null | 'saving' | 'deleting'
@@ -100,6 +129,7 @@ export default function SubscriptionForm({
         trialEndsAt: trialEndsAt ? Timestamp.fromDate(startOfDay(trialEndsAt)) : null,
         notes: notes.trim(),
         reminder: { enabled: remind, daysBefore: remind ? reminderDays : null },
+        presetId: presetId ?? null,
       })
       router.back()
     } catch (err) {
@@ -151,18 +181,27 @@ export default function SubscriptionForm({
           </View>
           <Text style={styles.subtitle}>{subtitle}</Text>
 
-          {/* Name */}
+          {header}
+
+          {!fieldsHidden && (
+          <Animated.View entering={enterFade()}>
+          {/* Name (with the service's logo when picked from Popular) */}
           <View style={styles.group}>
             <FieldLabel>{t('form.name')}</FieldLabel>
-            <TextInput
-              style={styles.input}
-              placeholder={t('form.namePlaceholder')}
-              placeholderTextColor={colors.stone}
-              value={name}
-              onChangeText={setName}
-              autoCapitalize="words"
-              returnKeyType="next"
-            />
+            <View style={styles.nameRow}>
+              {presetId && (
+                <SubscriptionAvatar sub={{ presetId, name }} size={50} radius={12} />
+              )}
+              <TextInput
+                style={[styles.input, styles.nameInput]}
+                placeholder={t('form.namePlaceholder')}
+                placeholderTextColor={colors.stone}
+                value={name}
+                onChangeText={setName}
+                autoCapitalize="words"
+                returnKeyType="next"
+              />
+            </View>
           </View>
 
           {/* Price + currency */}
@@ -351,6 +390,8 @@ export default function SubscriptionForm({
           ) : (
             <Text style={styles.footnote}>{t('form.footnote')}</Text>
           )}
+          </Animated.View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -358,6 +399,14 @@ export default function SubscriptionForm({
 }
 
 const useStyles = makeStyles((c) => ({
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  nameInput: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     backgroundColor: c.ivory,

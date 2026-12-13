@@ -30,11 +30,13 @@ export function AuthProvider({ children }) {
 
   const signUp = async (email, password) => {
     const { user: newUser } = await createUserWithEmailAndPassword(auth, email.trim(), password)
-    // Create a profile document for the new user.
-    await setDoc(doc(db, 'users', newUser.uid), {
-      email: newUser.email,
-      createdAt: serverTimestamp(),
-    })
+    // Create a profile document for the new user. `onboarded: false` sends them through
+    // onboarding first. Merged, so a language saved a moment earlier is kept.
+    await setDoc(
+      doc(db, 'users', newUser.uid),
+      { email: newUser.email, createdAt: serverTimestamp(), onboarded: false },
+      { merge: true }
+    )
     return newUser
   }
 

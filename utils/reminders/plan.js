@@ -32,6 +32,35 @@ export function planReminders(subs, now = new Date()) {
   return plans.sort((a, b) => a.at - b.at).slice(0, MAX_SCHEDULED)
 }
 
+/**
+ * Reminders that have already gone out in the last `days` days, newest first. Phones don't
+ * keep a readable history of an app's notifications, so this rebuilds it from the same
+ * schedule as planReminders: each payment's reminder, `daysBefore` days ahead at 9:00.
+ * Skips reminders from before the subscription was added (`createdAt`).
+ */
+export function pastReminders(subs, now = new Date(), days = 30) {
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days)
+  const list = []
+  for (const sub of subs) {
+    if (!sub.reminder?.enabled || !sub.firstDate) continue
+    const daysBefore = Number(sub.reminder.daysBefore) || 0
+    // A payment up to `daysBefore` days from now may already have had its reminder.
+    const until = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysBefore)
+    for (const payDate of paymentsBetween(sub.firstDate, sub.cycle, sub.customDays, from, until)) {
+      const at = new Date(
+        payDate.getFullYear(),
+        payDate.getMonth(),
+        payDate.getDate() - daysBefore,
+        REMINDER_HOUR
+      )
+      if (at > now || at < from) continue
+      if (sub.createdAt && at < sub.createdAt) continue
+      list.push({ id: `reminder-${sub.id}-${payDate.getTime()}`, at, sub, payDate, daysBefore })
+    }
+  }
+  return list.sort((a, b) => b.at - a.at)
+}
+
 // Notification text, in the current language.
 export function reminderContent({ sub, payDate, daysBefore }) {
   const name = sub.name

@@ -14,6 +14,7 @@ import { CURRENCIES } from '../../../utils/subscriptions'
 import { exportFileName, subscriptionsToCsv } from '../../../utils/export/csv'
 import { shareCsv } from '../../../utils/export/shareCsv'
 import { makeStyles, useTheme } from '../../../context/ThemeContext'
+import { useTabBarSpace } from '../../../constants/layout'
 import { useT } from '../../../context/LanguageContext'
 import { LANGUAGES } from '../../../i18n'
 import useNotificationPermission from '../../../hooks/useNotificationPermission'
@@ -70,7 +71,8 @@ const SettingsRow = ({ icon, title, subtitle, onPress, right, last, busy }) => {
 export default function Settings() {
   const { colors } = useTheme()
   const styles = useStyles()
-  const { t } = useT()
+  const tabSpace = useTabBarSpace() // room for the floating tab bar
+  const { t, lang, changeLanguage } = useT()
   const { user, signOut } = useAuth()
   const { settings, updateSettings } = useUserSettings()
   const { subscriptions, loading: subsLoading } = useSubscriptions()
@@ -156,7 +158,7 @@ export default function Settings() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: tabSpace }]}>
         <Text style={styles.title}>{t('settings.title')}</Text>
         <Text style={styles.subtitle}>{t('settings.subtitle')}</Text>
 
@@ -189,7 +191,7 @@ export default function Settings() {
           <SettingsRow
             icon="globe-outline"
             title={t('settings.language')}
-            subtitle={labelFor(LANGUAGE_OPTIONS, settings.language)}
+            subtitle={labelFor(LANGUAGE_OPTIONS, lang)}
             onPress={() => setSheet('language')}
           />
           <SettingsRow
@@ -209,11 +211,25 @@ export default function Settings() {
             icon="moon-outline"
             title={t('settings.darkMode')}
             subtitle={settings.darkMode ? t('common.on') : t('common.off')}
-            last
             right={
               <Switch
                 value={settings.darkMode}
                 onValueChange={(darkMode) => save({ darkMode })}
+                trackColor={{ false: colors.border, true: colors.ink }}
+                thumbColor={colors.card}
+                ios_backgroundColor={colors.border}
+              />
+            }
+          />
+          <SettingsRow
+            icon="volume-medium-outline"
+            title={t('settings.soundEffects')}
+            subtitle={t('settings.soundEffectsSubtitle')}
+            last
+            right={
+              <Switch
+                value={settings.soundsEnabled}
+                onValueChange={(soundsEnabled) => save({ soundsEnabled })}
                 trackColor={{ false: colors.border, true: colors.ink }}
                 thumbColor={colors.card}
                 ios_backgroundColor={colors.border}
@@ -259,8 +275,12 @@ export default function Settings() {
         visible={sheet === 'language'}
         title={t('settings.language')}
         options={LANGUAGE_OPTIONS}
-        value={settings.language}
-        onChange={(language) => save({ language })}
+        value={lang}
+        onChange={(language) =>
+          changeLanguage(language).catch((err) =>
+            showMessage(t('settings.couldNotSave'), firestoreErrorMessage(err, 'saveSettings'))
+          )
+        }
         onClose={() => setSheet(null)}
       />
       <OptionSheet

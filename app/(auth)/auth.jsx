@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,7 +14,21 @@ import { authErrorMessage, useAuth } from '../../context/AuthContext'
 import { makeStyles, useTheme } from '../../context/ThemeContext'
 import { useT } from '../../context/LanguageContext'
 import Logo from '../../components/Logo'
-
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated'
+import {
+  enterFade,
+  enterFromBelow,
+  enterUp,
+  enterZoom,
+  exitFade,
+  listLayout,
+} from '../../constants/motion'
 
 const MODES = [
   { key: 'login', label: 'auth.signIn' },
@@ -34,8 +48,34 @@ export default function AuthScreen() {
   const [loading, setLoading] = useState(false)
 
   const isRegister = mode === 'register'
+  // After the first switch, the title cross-fades instead of sliding up again.
+  const [switched, setSwitched] = useState(false)
+
+  // Sliding highlight behind the active option of the Sign in / Create account switch.
+  const [segmentWidth, setSegmentWidth] = useState(0)
+  const highlightX = useSharedValue(0)
+  useEffect(() => {
+    highlightX.value = withTiming(isRegister ? segmentWidth : 0, { duration: 250 })
+  }, [isRegister, segmentWidth, highlightX])
+  const highlightStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: highlightX.value }],
+  }))
+
+  // Short shake whenever a new error appears.
+  const shakeX = useSharedValue(0)
+  useEffect(() => {
+    if (!error) return
+    shakeX.value = withSequence(
+      withTiming(-8, { duration: 50 }),
+      withRepeat(withTiming(8, { duration: 90 }), 3, true),
+      withTiming(0, { duration: 50 })
+    )
+  }, [error, shakeX])
+  const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shakeX.value }] }))
 
   const switchMode = (next) => {
+    if (next === mode) return
+    setSwitched(true)
     setMode(next)
     setError('')
     setConfirm('')
@@ -72,24 +112,41 @@ export default function AuthScreen() {
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
         >
-          <Logo size={72} style={styles.logo} />
+          {/* Logo pops in, then everything below arrives in sequence. */}
+          <Animated.View entering={enterZoom()} style={styles.logoWrap}>
+            <Logo size={72} />
+          </Animated.View>
 
-          <Text style={styles.title}>
-            {isRegister ? t('auth.createAccount') : t('auth.welcomeBack')}
-          </Text>
-          <Text style={styles.subtitle}>
-            {isRegister ? t('auth.registerSubtitle') : t('auth.loginSubtitle')}
-          </Text>
+          {/* Keyed by mode: the title and subtitle cross-fade when switching. */}
+          <Animated.View key={mode} entering={switched ? enterFade() : enterUp(1)}>
+            <Text style={styles.title}>
+              {isRegister ? t('auth.createAccount') : t('auth.welcomeBack')}
+            </Text>
+            <Text style={styles.subtitle}>
+              {isRegister ? t('auth.registerSubtitle') : t('auth.loginSubtitle')}
+            </Text>
+          </Animated.View>
 
-          {/* Sign in / Create account switch */}
-          <View style={styles.toggle}>
+          {/* Sign in / Create account switch, with a sliding highlight */}
+          <Animated.View
+            entering={enterUp(2)}
+            style={styles.toggle}
+            onLayout={(e) => setSegmentWidth((e.nativeEvent.layout.width - 10) / 2)}
+          >
+            {segmentWidth > 0 && (
+              <Animated.View
+                style={[styles.toggleHighlight, { width: segmentWidth }, highlightStyle]}
+              />
+            )}
             {MODES.map((m) => {
               const active = m.key === mode
               return (
                 <Pressable
                   key={m.key}
                   onPress={() => switchMode(m.key)}
-                  style={[styles.toggleItem, active && styles.toggleItemActive]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={styles.toggleItem}
                 >
                   <Text style={[styles.toggleText, active && styles.toggleTextActive]}>
                     {t(m.label)}
@@ -97,36 +154,41 @@ export default function AuthScreen() {
                 </Pressable>
               )
             })}
-          </View>
+          </Animated.View>
 
-          <Text style={styles.label}>{t('auth.email')}</Text>
-          <TextInput
-            style={styles.input}
-            placeholder={t('auth.emailPlaceholder')}
-            placeholderTextColor={colors.stone}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="email-address"
-            autoComplete="email"
-            textContentType="emailAddress"
-          />
+          <Animated.View entering={enterUp(3)} layout={listLayout}>
+            <Text style={styles.label}>{t('auth.email')}</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={t('auth.emailPlaceholder')}
+              placeholderTextColor={colors.stone}
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              autoComplete="email"
+              textContentType="emailAddress"
+            />
+          </Animated.View>
 
-          <Text style={styles.label}>{t('auth.password')}</Text>
-          <TextInput
-            style={styles.input}
-            placeholder={isRegister ? t('auth.newPasswordPlaceholder') : t('auth.passwordPlaceholder')}
-            placeholderTextColor={colors.stone}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoComplete={isRegister ? 'new-password' : 'current-password'}
-            textContentType={isRegister ? 'newPassword' : 'password'}
-          />
+          <Animated.View entering={enterUp(4)} layout={listLayout}>
+            <Text style={styles.label}>{t('auth.password')}</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={isRegister ? t('auth.newPasswordPlaceholder') : t('auth.passwordPlaceholder')}
+              placeholderTextColor={colors.stone}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              textContentType={isRegister ? 'newPassword' : 'password'}
+            />
+          </Animated.View>
 
+          {/* Slides in when switching to Create account, fades out when switching back. */}
           {isRegister && (
-            <>
+            <Animated.View entering={enterUp(0)} exiting={exitFade} layout={listLayout}>
               <Text style={styles.label}>{t('auth.confirmPassword')}</Text>
               <TextInput
                 style={styles.input}
@@ -138,24 +200,33 @@ export default function AuthScreen() {
                 autoComplete="new-password"
                 textContentType="newPassword"
               />
-            </>
+            </Animated.View>
           )}
 
-          {!!error && <Text style={styles.error}>{error}</Text>}
+          {!!error && (
+            <Animated.View entering={enterFade()} exiting={exitFade} layout={listLayout}>
+              <Animated.Text style={[styles.error, shakeStyle]} accessibilityLiveRegion="polite">
+                {error}
+              </Animated.Text>
+            </Animated.View>
+          )}
 
-          <Pressable
-            onPress={handleSubmit}
-            disabled={loading}
-            style={({ pressed }) => [styles.button, (pressed || loading) && styles.pressed]}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.ivory} />
-            ) : (
-              <Text style={styles.buttonText}>
-                {isRegister ? t('auth.createAccount') : t('auth.signIn')}
-              </Text>
-            )}
-          </Pressable>
+          {/* The button glides to its new place when fields appear or disappear. */}
+          <Animated.View entering={enterFromBelow(350)} layout={listLayout}>
+            <Pressable
+              onPress={handleSubmit}
+              disabled={loading}
+              style={({ pressed }) => [styles.button, (pressed || loading) && styles.pressed]}
+            >
+              {loading ? (
+                <ActivityIndicator color={colors.ivory} />
+              ) : (
+                <Text style={styles.buttonText}>
+                  {isRegister ? t('auth.createAccount') : t('auth.signIn')}
+                </Text>
+              )}
+            </Pressable>
+          </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -176,7 +247,7 @@ const useStyles = makeStyles((c) => ({
     paddingHorizontal: 24,
     paddingVertical: 32,
   },
-  logo: {
+  logoWrap: {
     alignSelf: 'center',
     marginBottom: 24,
   },
@@ -204,14 +275,19 @@ const useStyles = makeStyles((c) => ({
     marginTop: 28,
     marginBottom: 24,
   },
+  toggleHighlight: {
+    position: 'absolute',
+    top: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: 999,
+    backgroundColor: c.ink,
+  },
   toggleItem: {
     flex: 1,
     paddingVertical: 10,
     borderRadius: 999,
     alignItems: 'center',
-  },
-  toggleItemActive: {
-    backgroundColor: c.ink,
   },
   toggleText: {
     color: c.stone,

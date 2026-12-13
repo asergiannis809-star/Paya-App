@@ -3,7 +3,8 @@ import { Stack } from 'expo-router'
 import { AuthProvider, useAuth } from '../context/AuthContext'
 import { ThemeProvider, useTheme } from '../context/ThemeContext'
 import { LanguageProvider, useT } from '../context/LanguageContext'
-import { SettingsProvider } from '../hooks/useUserSettings'
+import { useRef } from 'react'
+import useUserSettings, { SettingsProvider } from '../hooks/useUserSettings'
 
 // The root layout wraps every screen in the app folder.
 export default function RootLayout() {
@@ -24,9 +25,15 @@ function RootNavigator() {
   const { user, initializing } = useAuth()
   const { colors, ready: themeReady } = useTheme()
   const { ready: languageReady } = useT()
+  const { loaded: profileLoaded, needsOnboarding } = useUserSettings()
+  // Signed in, but the profile isn't loaded yet, so it isn't known whether onboarding comes first.
+  const profilePending = !!user && !profileLoaded
+  const started = useRef(false)
 
   // Wait until Firebase has restored the saved session (and the saved theme/language are known).
-  if (initializing || !themeReady || !languageReady) {
+  // On launch with a saved session, also wait for the profile. After that the navigator stays
+  // mounted: right after sign-in/sign-up, the sign-in screen stays up (busy) until it loads.
+  if (initializing || !themeReady || !languageReady || (!started.current && profilePending)) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ivory }}>
         <ActivityIndicator color={colors.ink} />
@@ -34,18 +41,34 @@ function RootNavigator() {
     )
   }
 
+  started.current = true
+  const home = needsOnboarding ? '/onboarding' : '/home'
+
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.ivory } }}>
-      <Stack.Screen name="index" />
+      {/* Transitions: start → sign-in rises from the bottom; entering the app
+          (after sign-in, or from the start screen) cross-fades. */}
+      <Stack.Screen name="index" options={{ animation: 'fade' }} />
 
       {/* Login/register: only when signed out */}
-      <Stack.Protected guard={!user}>
-        <Stack.Screen name="(auth)" />
+      {/* Signing in makes this off-limits: go straight to Home (not the first tab in file order),
+          or to onboarding for a new account. */}
+      <Stack.Protected guard={!user || profilePending} redirectTo={home}>
+        <Stack.Screen name="(auth)" options={{ animation: 'fade_from_bottom' }} />
       </Stack.Protected>
 
-      {/* App screens: only when signed in */}
-      <Stack.Protected guard={!!user}>
-        <Stack.Screen name="(dashboard)" />
+      {/* Onboarding: once, for a new account, before the app screens. */}
+      <Stack.Protected guard={!!user && !profilePending && needsOnboarding} redirectTo={user ? '/home' : '/'}>
+        <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
+      </Stack.Protected>
+
+      {/* App screens: only when signed in (and onboarded) */}
+      {/* Signing out: back to the start screen. */}
+      <Stack.Protected
+        guard={!!user && !profilePending && !needsOnboarding}
+        redirectTo={user ? home : '/'}
+      >
+        <Stack.Screen name="(dashboard)" options={{ animation: 'fade' }} />
       </Stack.Protected>
     </Stack>
   )

@@ -1,35 +1,83 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import useUserSettings from '../hooks/useUserSettings'
-import { setLanguage, t } from '../i18n'
+import { LANGUAGES, setLanguage, t } from '../i18n'
 
 const STORAGE_KEY = 'paya.language'
+// Set when the language is picked while signed out (start screen); applied to the
+// account at the next sign-in, then cleared.
+const PENDING_KEY = 'paya.languagePending'
 
-const LanguageContext = createContext({ lang: 'en', t, ready: true })
+const isSupported = (lang) => LANGUAGES.some((l) => l.value === lang)
 
-// Applies the user's Language setting (Settings → Language) to the whole app.
-// Cached on the device so the app (and the sign-in screen) opens in the right language.
+const LanguageContext = createContext({ lang: 'en', t, ready: true, changeLanguage: async () => {} })
+
+// The app language.
+// - Signed out (start and sign-in screens): the choice saved on this device.
+// - Signed in: the account's Language setting (Settings → Language).
+// The most recent choice wins: picking Ελληνικά on the start screen and then signing in
+// (or registering) saves Ελληνικά to the account.
 export function LanguageProvider({ children }) {
-  const { settings, loaded } = useUserSettings()
-  const [cached, setCached] = useState(null) // null = not read yet
+  const { settings, loaded, updateSettings } = useUserSettings()
+  const [deviceLang, setDeviceLang] = useState(null) // null = not read yet
+  const [pending, setPending] = useState(false)
 
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((v) => setCached(v || 'en'))
-      .catch(() => setCached('en'))
+    AsyncStorage.multiGet([STORAGE_KEY, PENDING_KEY])
+      .then(([[, saved], [, isPending]]) => {
+        setDeviceLang(isSupported(saved) ? saved : 'en')
+        setPending(isPending === '1')
+      })
+      .catch(() => setDeviceLang('en'))
   }, [])
 
-  const lang = loaded ? settings.language : cached ?? 'en'
+  const accountLang = loaded && isSupported(settings.language) ? settings.language : null
+  // A pending device choice (or an account with no language yet) uses the device's choice.
+  const lang = (pending || !accountLang ? deviceLang : accountLang) ?? 'en'
 
+  // Signed in with a pending or missing choice: save the device's choice to the account.
   useEffect(() => {
-    if (loaded) AsyncStorage.setItem(STORAGE_KEY, settings.language).catch(() => {})
-  }, [loaded, settings.language])
+    if (!loaded || deviceLang === null) return
+    if (pending || !accountLang) {
+      updateSettings({ language: deviceLang })
+        .then(() => {
+          setPending(false)
+          AsyncStorage.removeItem(PENDING_KEY).catch(() => {})
+        })
+        .catch(() => {})
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, pending, accountLang, deviceLang])
+
+  // Keep the device's copy in step with the account (e.g. changed on another phone).
+  useEffect(() => {
+    if (accountLang && !pending && accountLang !== deviceLang) {
+      setDeviceLang(accountLang)
+      AsyncStorage.setItem(STORAGE_KEY, accountLang).catch(() => {})
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountLang, pending])
+
+  const changeLanguage = async (next) => {
+    if (!isSupported(next)) return
+    setDeviceLang(next)
+    AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {})
+    if (loaded) {
+      await updateSettings({ language: next })
+    } else {
+      setPending(true)
+      AsyncStorage.setItem(PENDING_KEY, '1').catch(() => {})
+    }
+  }
 
   // Set before children render so plain helpers that call t() use the right language.
   setLanguage(lang)
 
+  // `ready` once the device's saved choice is known (it can override the account's).
   return (
-    <LanguageContext.Provider value={{ lang, t, ready: loaded || cached !== null }}>
+    <LanguageContext.Provider
+      value={{ lang, t, ready: deviceLang !== null, changeLanguage }}
+    >
       {children}
     </LanguageContext.Provider>
   )
