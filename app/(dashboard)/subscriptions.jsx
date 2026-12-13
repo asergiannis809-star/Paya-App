@@ -13,6 +13,7 @@ import {
   cycleSuffix,
   formatMoney,
   formatShortDate,
+  formatTotals,
 } from '../../utils/subscriptions'
 import { makeStyles, useTheme } from '../../context/ThemeContext'
 import SubscriptionAvatar from '../../components/SubscriptionAvatar'
@@ -23,16 +24,6 @@ import { categoryLabel, upper } from '../../i18n'
 
 const ALL = 'All'
 const CATEGORIES = [ALL, 'Streaming', 'Music', 'Software']
-
-// "€87.45" or, with mixed currencies, "€80.00 + $10.00"
-const formatTotals = (subs) => {
-  const byCurrency = {}
-  subs.forEach((s) => {
-    byCurrency[s.currency] = (byCurrency[s.currency] ?? 0) + s.monthly
-  })
-  const parts = Object.entries(byCurrency).map(([code, sum]) => formatMoney(sum, code))
-  return parts.length ? parts.join(' + ') : formatMoney(0, 'EUR')
-}
 
 const SearchIcon = () => {
   const styles = useStyles()
@@ -110,7 +101,11 @@ const Subscriptions = () => {
     ])
   }
 
-  const total = useMemo(() => formatTotals(subscriptions), [subscriptions])
+  // Monthly cost, summed per currency.
+  const total = useMemo(
+    () => formatTotals(subscriptions.map((s) => ({ amount: s.monthly, currency: s.currency }))),
+    [subscriptions]
+  )
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()

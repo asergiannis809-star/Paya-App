@@ -8,8 +8,7 @@ import SubscriptionForm from '../../../components/SubscriptionForm'
 import { useT } from '../../../context/LanguageContext'
 import { firestoreErrorMessage } from '../../../utils/feedback'
 import { makeStyles, useTheme } from '../../../context/ThemeContext'
-
-const toDate = (v) => (v?.toDate ? v.toDate() : v ? new Date(v) : null)
+import { toDate } from '../../../utils/dates'
 
 export default function EditSubscription() {
   const { colors } = useTheme()

@@ -3,6 +3,7 @@ import { Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context'
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker'
 import { formatDate } from '../utils/subscriptions'
+import { isoDate, parseIsoDate } from '../utils/dates'
 import { locale, t } from '../i18n'
 import { makeStyles, useTheme } from '../context/ThemeContext'
 
@@ -130,9 +131,6 @@ export function OptionSheet({ visible, title, options, value, onChange, onClose,
 
 /* ---------- Date field ---------- */
 
-const toInputValue = (d) =>
-  d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''
-
 export function DateField({ value, onChange, placeholder = t('common.selectDate'), title = t('common.selectDate'), clearable, minimumDate }) {
   const { colors, dark } = useTheme()
   const styles = useStyles()
@@ -145,12 +143,9 @@ export function DateField({ value, onChange, placeholder = t('common.selectDate'
       <View style={styles.field}>
         {createElement('input', {
           type: 'date',
-          value: toInputValue(value),
-          min: minimumDate ? toInputValue(minimumDate) : undefined,
-          onChange: (e) => {
-            const v = e.target.value
-            onChange(v ? new Date(`${v}T00:00:00`) : null)
-          },
+          value: isoDate(value),
+          min: minimumDate ? isoDate(minimumDate) : undefined,
+          onChange: (e) => onChange(parseIsoDate(e.target.value)),
           style: {
             flex: 1,
             border: 'none',

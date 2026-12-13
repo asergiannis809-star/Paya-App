@@ -5,17 +5,20 @@ import { ThemeProvider, useTheme } from '../context/ThemeContext'
 import { LanguageProvider, useT } from '../context/LanguageContext'
 import { useRef } from 'react'
 import useUserSettings, { SettingsProvider } from '../hooks/useUserSettings'
+import { SubscriptionsProvider } from '../hooks/useSubscriptions'
 
 // The root layout wraps every screen in the app folder.
 export default function RootLayout() {
   return (
     <AuthProvider>
       <SettingsProvider>
-        <ThemeProvider>
-          <LanguageProvider>
-            <RootNavigator />
-          </LanguageProvider>
-        </ThemeProvider>
+        <SubscriptionsProvider>
+          <ThemeProvider>
+            <LanguageProvider>
+              <RootNavigator />
+            </LanguageProvider>
+          </ThemeProvider>
+        </SubscriptionsProvider>
       </SettingsProvider>
     </AuthProvider>
   )

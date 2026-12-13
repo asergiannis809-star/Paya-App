@@ -8,6 +8,7 @@ import SubscriptionForm from '../../components/SubscriptionForm'
 import PresetPicker from '../../components/PresetPicker'
 import { useT } from '../../context/LanguageContext'
 import { makeStyles } from '../../context/ThemeContext'
+import { parseIsoDate } from '../../utils/dates'
 
 const TABS = ['popular', 'manual']
 
@@ -20,8 +21,8 @@ export default function AddSubscription() {
   // Opened from the Calendar's + button: start on the day that was selected there.
   const { date } = useLocalSearchParams()
   const [initial] = useState(() => {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof date === 'string' ? date : '')
-    return match ? { firstPaymentDate: new Date(+match[1], +match[2] - 1, +match[3]) } : {}
+    const day = parseIsoDate(date)
+    return day ? { firstPaymentDate: day } : {}
   })
   const { t } = useT()
   const styles = useStyles()

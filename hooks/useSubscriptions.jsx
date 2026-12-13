@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { collection, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase/config'
 import { useAuth } from '../context/AuthContext'
@@ -6,8 +6,7 @@ import { firestoreErrorMessage } from '../utils/feedback'
 import { t } from '../i18n'
 import { presetById } from '../constants/presets'
 import { monthlyAmount, nextPaymentDate, startOfDay } from '../utils/subscriptions'
-
-const toDate = (v) => (v?.toDate ? v.toDate() : v ? new Date(v) : null)
+import { toDate } from '../utils/dates'
 
 // Avatar colours, picked by name when a document has no colour of its own.
 const PALETTE = [
@@ -62,32 +61,52 @@ const toSubscription = (snap) => {
   }
 }
 
-// Live list of the signed-in user's subscriptions from Firestore.
-export default function useSubscriptions() {
+const SubscriptionsContext = createContext(null)
+const NONE = [] // stable empty list while nothing is loaded
+
+// Live list of the signed-in user's subscriptions from Firestore, loaded once for the
+// whole app (one listener, shared by Home, Calendar, Settings, reminders, ...).
+export function SubscriptionsProvider({ children }) {
   const { user } = useAuth()
-  const [subscriptions, setSubscriptions] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  const uid = user?.uid ?? null
+  // Tagged with the account it was loaded for, so after signing out or switching
+  // accounts the previous account's list is never shown.
+  const [loaded, setLoaded] = useState({ uid: null, subscriptions: [], error: null })
 
   useEffect(() => {
-    if (!user) return
-    const ref = collection(db, 'users', user.uid, 'subscriptions')
-    const unsubscribe = onSnapshot(
-      ref,
+    if (!uid) return
+    return onSnapshot(
+      collection(db, 'users', uid, 'subscriptions'),
       (snapshot) => {
-        setSubscriptions(snapshot.docs.map(toSubscription))
-        setError(null)
-        setLoading(false)
+        setLoaded({ uid, subscriptions: snapshot.docs.map(toSubscription), error: null })
       },
       (err) => {
         console.warn('Failed to load subscriptions', err?.code, err?.message)
-        setError(err)
-        setLoading(false)
+        setLoaded((prev) => ({
+          uid,
+          subscriptions: prev.uid === uid ? prev.subscriptions : [],
+          error: err,
+        }))
       }
     )
-    return unsubscribe
-  }, [user])
+  }, [uid])
 
+  const current = loaded.uid === uid
+  const value = useMemo(
+    () => ({
+      subscriptions: current ? loaded.subscriptions : NONE,
+      loading: !current,
+      error: current ? loaded.error : null,
+    }),
+    [current, loaded]
+  )
+  return <SubscriptionsContext.Provider value={value}>{children}</SubscriptionsContext.Provider>
+}
+
+export default function useSubscriptions() {
+  const ctx = useContext(SubscriptionsContext)
+  if (!ctx) throw new Error('useSubscriptions must be used inside <SubscriptionsProvider>')
+  const { subscriptions, loading, error } = ctx
   // Message built at render time so it follows the current language.
   return { subscriptions, loading, error: error ? firestoreErrorMessage(error, 'loadSubscriptions') : '' }
 }
