@@ -8,7 +8,8 @@ import { onReminderTap, syncReminders } from '../utils/reminders'
 // Keeps scheduled renewal reminders in step with the user's subscriptions, the
 // Settings → Notifications switch and the app language. Mounted once while signed in.
 export default function useReminderSync() {
-  const { subscriptions, loading } = useSubscriptions()
+  // Paused and cancelled subscriptions get no reminders.
+  const { active: subscriptions, loading } = useSubscriptions()
   const { settings, loaded } = useUserSettings()
   const { lang } = useT()
 

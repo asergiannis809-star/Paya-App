@@ -1,27 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
-  PanResponder,
-  Platform,
-  StyleSheet,
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated from 'react-native-reanimated'
 import { Timestamp } from 'firebase/firestore'
-import Logo from '../components/Logo'
+import Intro from '../components/onboarding/Intro'
 import { PresetLogo } from '../components/SubscriptionAvatar'
 import { DateField, FieldLabel } from '../components/FormControls'
 import { PRESETS, planLabel, presetById } from '../constants/presets'
-import { enterFade, enterFromBelow, enterUp, enterZoom, pageEnter } from '../constants/motion'
+import { enterFromBelow, enterUp, enterZoom, pageEnter } from '../constants/motion'
 import { makeStyles, useTheme } from '../context/ThemeContext'
 import { useT } from '../context/LanguageContext'
 import useUserSettings from '../hooks/useUserSettings'
-import { CURRENCIES, formatMoney, startOfDay } from '../utils/subscriptions'
+import { CURRENCIES, currencySymbol, formatMoney, startOfDay } from '../utils/subscriptions'
 import { firestoreErrorMessage, showMessage } from '../utils/feedback'
 import { remindersSupported, requestPermission } from '../utils/reminders'
 
@@ -30,12 +28,19 @@ const STEPS = [
   'welcome',
   'count',
   'currency',
+  'budget',
   'subscriptions',
   ...(remindersSupported ? ['reminders'] : []),
   'done',
 ]
 
 const REMINDER_DAYS = 3 // same default as the Add subscription form
+
+// Quick picks on the budget step, in the chosen currency.
+const BUDGET_SUGGESTIONS = [300, 500, 800, 1200]
+
+// "500" / "500,50" → 500.5; NaN when it isn't a number.
+const parseAmount = (text) => parseFloat(String(text).replace(',', '.'))
 
 // Answers to "How many subscriptions do you pay for each month?" (saved as the key).
 const COUNT_ANSWERS = [
@@ -60,6 +65,8 @@ export default function Onboarding({ preview = false }) {
   const [direction, setDirection] = useState(1)
   const [currency, setCurrency] = useState(settings.defaultCurrency)
   const [reminders, setReminders] = useState(true)
+  // Monthly budget as typed ('' = none); saved in the chosen currency.
+  const [budgetText, setBudgetText] = useState('')
   const [subscriptionCount, setSubscriptionCount] = useState(null) // a COUNT_ANSWERS key
   // Picked services, in the order they were picked: { presetId, planId, nextDate }
   const [picks, setPicks] = useState([])
@@ -73,10 +80,9 @@ export default function Onboarding({ preview = false }) {
 
   const step = STEPS[index]
   const isLast = index === STEPS.length - 1
-  // "Let's go" unlocks once the welcome cards have been swiped to the last one
-  // (and stays unlocked when coming back with Back).
-  const [welcomeSeen, setWelcomeSeen] = useState(false)
-  const locked = step === 'welcome' && !welcomeSeen
+  // Intro slide to start on: the first, or the last ("Let's set things up") when coming
+  // back from the questions with Back.
+  const [introPage, setIntroPage] = useState(0)
 
   const go = (delta) => {
     setError('')
@@ -105,6 +111,16 @@ export default function Onboarding({ preview = false }) {
     [picks]
   )
   const monthlyTotal = chosen.reduce((sum, c) => sum + c.plan.price, 0)
+  const budgetAmount = parseAmount(budgetText)
+  const budget = budgetAmount > 0 ? Math.round(budgetAmount * 100) / 100 : null
+
+  // Next: on the budget step, a typed amount must be a number (empty is fine: no budget).
+  const next = () => {
+    if (step === 'budget' && budgetText.trim() && !budget) {
+      return setError(t('budget.errorAmount'))
+    }
+    go(1)
+  }
 
   // Picking an answer moves on by itself after a short beat, so the choice is seen.
   const answerCount = (key) => {
@@ -130,7 +146,11 @@ export default function Onboarding({ preview = false }) {
     const save = preview ? previewSave : completeOnboarding
     try {
       await save({
-        settings: { defaultCurrency: currency, remindersEnabled: reminders },
+        settings: {
+          defaultCurrency: currency,
+          remindersEnabled: reminders,
+          ...(budget ? { monthlyBudget: { amount: budget, currency } } : {}),
+        },
         answers: { subscriptionCount },
         subscriptions: withPicks
           ? chosen.map(({ preset, plan, nextDate }) => ({
@@ -157,8 +177,9 @@ export default function Onboarding({ preview = false }) {
         setDirection(-1)
         setIndex(0)
         setPicks([])
+        setBudgetText('')
         setSubscriptionCount(null)
-        setWelcomeSeen(false)
+        setIntroPage(0)
       }
     } catch (err) {
       console.warn('Failed to finish onboarding', err?.code, err?.message)
@@ -167,8 +188,21 @@ export default function Onboarding({ preview = false }) {
     }
   }
 
+  // The intro slides fill the whole screen, with their own buttons.
+  if (step === 'welcome') {
+    return (
+      <Intro
+        initialPage={introPage}
+        onDone={() => {
+          setIntroPage(3) // Back from the first question returns to "Let's set things up"
+          go(1)
+        }}
+      />
+    )
+  }
+
   const primaryLabel = {
-    welcome: t('onboarding.welcome.cta'),
+    budget: budgetText.trim() ? t('onboarding.continue') : t('onboarding.budget.later'),
     subscriptions: picks.length ? t('onboarding.continue') : t('onboarding.subscriptions.later'),
     done: t('onboarding.done.cta'),
   }[step] ?? t('onboarding.continue')
@@ -223,17 +257,14 @@ export default function Onboarding({ preview = false }) {
         </View>
       </View>
 
-      {/* Welcome fills the screen exactly (its carousel takes the free height), so it doesn't
-          scroll; the other steps scroll when their content is taller than the screen. */}
-      <Body welcome={step === 'welcome'}>
+      {/* Steps scroll when their content is taller than the screen. */}
+      <Body>
         {/* Keyed by step: each step slides in from the side it comes from. */}
         <Animated.View
           key={step}
-          entering={index === 0 && direction > 0 ? enterFade() : pageEnter(direction)}
+          entering={pageEnter(direction)}
           style={styles.stepWrap}
         >
-          {step === 'welcome' && <WelcomeStep onReachEnd={() => setWelcomeSeen(true)} />}
-
           {step === 'count' && (
             <>
               <StepHeader icon="repeat-outline" title={t('onboarding.count.title')} text={t('onboarding.count.text')} />
@@ -293,6 +324,54 @@ export default function Onboarding({ preview = false }) {
                 })}
               </View>
               <Text style={styles.hint}>{t('onboarding.changeLater')}</Text>
+            </>
+          )}
+
+          {step === 'budget' && (
+            <>
+              <StepHeader icon="wallet-outline" title={t('onboarding.budget.title')} text={t('onboarding.budget.text')} />
+              {/* Big amount field, in the currency picked on the step before */}
+              <Animated.View entering={enterUp(1)} style={styles.budgetCard}>
+                <Text style={styles.budgetCurrency}>{currencySymbol(currency).trim()}</Text>
+                <TextInput
+                  style={styles.budgetInput}
+                  value={budgetText}
+                  onChangeText={(v) => {
+                    setError('')
+                    setBudgetText(v.replace(/[^0-9.,]/g, ''))
+                  }}
+                  placeholder="0"
+                  placeholderTextColor={colors.stone}
+                  keyboardType="decimal-pad"
+                  maxLength={9}
+                  returnKeyType="done"
+                  accessibilityLabel={t('onboarding.budget.title')}
+                />
+                <Text style={styles.budgetPer}>{t('budget.perMonth')}</Text>
+              </Animated.View>
+              {/* Quick picks */}
+              <Animated.View entering={enterUp(2)} style={styles.chips}>
+                {BUDGET_SUGGESTIONS.map((amount) => {
+                  const active = budget === amount
+                  return (
+                    <Pressable
+                      key={amount}
+                      onPress={() => {
+                        setError('')
+                        setBudgetText(String(amount))
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && styles.pressed]}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {formatMoney(amount, currency).replace(/\.00$/, '')}
+                      </Text>
+                    </Pressable>
+                  )
+                })}
+              </Animated.View>
+              <Text style={styles.hint}>{t('onboarding.budget.hint')}</Text>
             </>
           )}
 
@@ -423,8 +502,13 @@ export default function Onboarding({ preview = false }) {
                   ? t('onboarding.done.summary', { count: chosen.length, total: formatMoney(monthlyTotal, 'EUR') })
                   : t('onboarding.done.empty')}
               </Animated.Text>
+              {!!budget && (
+                <Animated.Text entering={enterUp(3)} style={[styles.doneBudget, styles.centerText]}>
+                  {t('onboarding.done.budget', { amount: formatMoney(budget, currency) })}
+                </Animated.Text>
+              )}
               {chosen.length > 0 && (
-                <Animated.View entering={enterUp(3)} style={styles.doneLogos}>
+                <Animated.View entering={enterUp(4)} style={styles.doneLogos}>
                   {chosen.map(({ preset }) => (
                     <PresetLogo key={preset.id} preset={preset} size={40} radius={12} />
                   ))}
@@ -443,21 +527,12 @@ export default function Onboarding({ preview = false }) {
         {!!error && (
           <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text>
         )}
-        {locked && (
-          <Animated.Text entering={enterFade()} style={styles.lockHint}>
-            {t('onboarding.welcome.swipeHint')}
-          </Animated.Text>
-        )}
         <Pressable
-          onPress={() => (isLast ? finish() : go(1))}
-          disabled={saving || locked}
+          onPress={() => (isLast ? finish() : next())}
+          disabled={saving}
           accessibilityRole="button"
-          accessibilityState={{ disabled: saving || locked }}
-          style={({ pressed }) => [
-            styles.button,
-            locked && styles.buttonLocked,
-            (pressed || saving) && styles.pressed,
-          ]}
+          accessibilityState={{ disabled: saving }}
+          style={({ pressed }) => [styles.button, (pressed || saving) && styles.pressed]}
         >
           {saving ? (
             <ActivityIndicator color={colors.ivory} />
@@ -470,9 +545,8 @@ export default function Onboarding({ preview = false }) {
   )
 }
 
-function Body({ welcome, children }) {
+function Body({ children }) {
   const styles = useStyles()
-  if (welcome) return <View style={[styles.content, styles.fill]}>{children}</View>
   return (
     <ScrollView
       contentContainerStyle={styles.content}
@@ -491,138 +565,6 @@ async function previewSave(payload) {
   showMessage(
     'Preview finished',
     `Nothing was saved.\n\nAnswers: ${JSON.stringify(payload.answers)}\nSettings: ${JSON.stringify(payload.settings)}\nSubscriptions: ${payload.subscriptions.map((s) => s.name).join(', ') || 'none'}`
-  )
-}
-
-// `onReachEnd`: called once the last card has been shown.
-function WelcomeStep({ onReachEnd }) {
-  const { colors } = useTheme()
-  const { t } = useT()
-  const styles = useStyles()
-  const points = [
-    { icon: 'wallet-outline', key: 'track' },
-    { icon: 'stats-chart-outline', key: 'total' },
-    { icon: 'notifications-outline', key: 'remind' },
-  ]
-  return (
-    <View style={styles.fill}>
-      <Animated.View entering={enterZoom()} style={styles.welcomeLogo}>
-        <Logo size={80} />
-      </Animated.View>
-      <Animated.Text entering={enterUp(1)} style={[styles.bigTitle, styles.centerText]}>
-        {t('onboarding.welcome.title')}
-      </Animated.Text>
-      <Animated.Text entering={enterUp(2)} style={[styles.lead, styles.centerText]}>
-        {t('onboarding.welcome.text')}
-      </Animated.Text>
-      {/* The carousel takes all the height left between the title and the button. */}
-      <Animated.View entering={enterUp(3)} style={styles.fill}>
-        <Carousel
-          items={points}
-          onReachEnd={onReachEnd}
-          renderItem={(p) => (
-            <View style={styles.slide}>
-              <View style={styles.slideIcon}>
-                <Ionicons name={p.icon} size={40} color={colors.accent} />
-              </View>
-              <Text style={styles.slideTitle}>{t(`onboarding.welcome.points.${p.key}.title`)}</Text>
-              <Text style={styles.slideText}>{t(`onboarding.welcome.points.${p.key}.text`)}</Text>
-            </View>
-          )}
-        />
-      </Animated.View>
-    </View>
-  )
-}
-
-// Horizontal, swipeable cards with page dots, filling the height it is given.
-// `onReachEnd` is called when the last card is shown (by swiping or tapping a dot).
-function Carousel({ items, renderItem, onReachEnd }) {
-  const styles = useStyles()
-  const { t } = useT()
-  const scroller = useRef(null)
-  const [width, setWidth] = useState(0)
-  const [height, setHeight] = useState(0) // of the scrolling area; each page fills it
-  const [page, setPage] = useState(0)
-
-  const show = (i) => {
-    setPage(i)
-    if (i === items.length - 1) onReachEnd?.()
-  }
-
-  const goTo = (i) => {
-    scroller.current?.scrollTo({ x: i * width, animated: true })
-    show(i)
-  }
-
-  // Phones swipe with touch (the ScrollView pages by itself). Desktop browsers have no
-  // touch, so a mouse drag pages the cards there.
-  const pageRef = useRef(page)
-  pageRef.current = page
-  const mouseDrag = useMemo(
-    () =>
-      Platform.OS !== 'web'
-        ? {}
-        : PanResponder.create({
-            onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy),
-            onPanResponderRelease: (_, g) => {
-              if (Math.abs(g.dx) < 40) return
-              const next = pageRef.current + (g.dx < 0 ? 1 : -1)
-              goTo(Math.min(Math.max(next, 0), items.length - 1))
-            },
-          }).panHandlers,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [width, items.length]
-  )
-
-  return (
-    <View style={styles.fill}>
-      {/* This box takes the free height; the cards are laid over it (absolutely), so their
-          size never feeds back into the measurement. */}
-      <View
-        style={styles.fill}
-        onLayout={(e) => {
-          setWidth(e.nativeEvent.layout.width)
-          setHeight(e.nativeEvent.layout.height)
-        }}
-      >
-        <ScrollView
-          {...mouseDrag}
-          ref={scroller}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          scrollEventThrottle={16}
-          style={StyleSheet.absoluteFill}
-          onScroll={(e) => {
-            if (!width) return
-            const i = Math.round(e.nativeEvent.contentOffset.x / width)
-            if (i !== pageRef.current && i >= 0 && i < items.length) show(i)
-          }}
-        >
-          {items.map((item) => (
-            <View key={item.key} style={[styles.carouselPage, { width, height }]}>
-              {renderItem(item)}
-            </View>
-          ))}
-        </ScrollView>
-      </View>
-
-      <View style={styles.dots}>
-        {items.map((item, i) => (
-          <Pressable
-            key={item.key}
-            onPress={() => goTo(i)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('onboarding.welcome.slide', { n: i + 1, total: items.length })}
-            accessibilityState={{ selected: i === page }}
-          >
-            <View style={[styles.dot, i === page && styles.dotActive]} />
-          </Pressable>
-        ))}
-      </View>
-    </View>
   )
 }
 
@@ -735,76 +677,9 @@ const useStyles = makeStyles((c) => ({
     marginTop: 14,
   },
 
-  // Welcome
-  welcomeLogo: {
-    alignSelf: 'center',
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  // Welcome carousel
-  fill: {
-    flex: 1,
-    minHeight: 0, // web: let it shrink to the space it is given instead of its content's height
-  },
   stepWrap: {
     flexGrow: 1,
   },
-  carouselPage: {
-    paddingTop: 24,
-    paddingHorizontal: 2, // keeps the card border visible at the page edges
-  },
-  slide: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: c.card,
-    borderWidth: 1,
-    borderColor: c.border,
-    borderRadius: 24,
-    paddingVertical: 32,
-    paddingHorizontal: 24,
-    userSelect: 'none', // web: dragging moves the cards instead of selecting text
-    cursor: 'grab',
-  },
-  slideIcon: {
-    width: 88,
-    height: 88,
-    borderRadius: 26,
-    backgroundColor: c.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 24,
-  },
-  slideTitle: {
-    color: c.ink,
-    fontSize: 22,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  slideText: {
-    color: c.stone,
-    fontSize: 16,
-    lineHeight: 22,
-    marginTop: 8,
-    textAlign: 'center',
-  },
-  dots: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 16,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: c.border,
-  },
-  dotActive: {
-    width: 22,
-    backgroundColor: c.ink,
-  },
-
   // Step header
   stepHeader: {
     marginBottom: 24,
@@ -1000,7 +875,43 @@ const useStyles = makeStyles((c) => ({
     color: c.ivory,
   },
 
+  // Budget
+  budgetCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: c.card,
+    borderWidth: 1.5,
+    borderColor: c.border,
+    borderRadius: 16,
+    paddingHorizontal: 18,
+    height: 76,
+  },
+  budgetCurrency: {
+    color: c.stone,
+    fontSize: 30,
+    fontWeight: '700',
+  },
+  budgetInput: {
+    flex: 1,
+    color: c.ink,
+    fontSize: 34,
+    fontWeight: '700',
+    padding: 0,
+    outlineStyle: 'none', // web: no focus box
+  },
+  budgetPer: {
+    color: c.stone,
+    fontSize: 15,
+  },
+
   // Done
+  doneBudget: {
+    color: c.ink,
+    fontSize: 15,
+    fontWeight: '600',
+    marginTop: 12,
+  },
   doneBadge: {
     width: 88,
     height: 88,
@@ -1036,15 +947,6 @@ const useStyles = makeStyles((c) => ({
     height: 52,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  buttonLocked: {
-    opacity: 0.3,
-  },
-  lockHint: {
-    color: c.stone,
-    fontSize: 13,
-    textAlign: 'center',
-    marginBottom: 10,
   },
   buttonText: {
     color: c.ivory,

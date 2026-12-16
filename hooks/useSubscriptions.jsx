@@ -52,6 +52,11 @@ const toSubscription = (snap) => {
     nextDate,
     // When it was added (null on hand-made docs, or briefly while a new doc is saving).
     createdAt: toDate(data.createdAt),
+    // 'active', 'paused' (stopped for now) or 'cancelled' (stopped for good, but kept, with
+    // its history). Paused and cancelled ones make no payments and send no reminders.
+    // `statusChangedAt`: when it was last paused, cancelled or resumed (null if never).
+    status: ['paused', 'cancelled'].includes(data.status) ? data.status : 'active',
+    statusChangedAt: toDate(data.statusChangedAt),
     // Missing on older docs → no reminder.
     reminder: data.reminder?.enabled
       ? { enabled: true, daysBefore: Number(data.reminder.daysBefore) || 0 }
@@ -95,6 +100,7 @@ export function SubscriptionsProvider({ children }) {
   const value = useMemo(
     () => ({
       subscriptions: current ? loaded.subscriptions : NONE,
+      active: current ? loaded.subscriptions.filter((s) => s.status === 'active') : NONE,
       loading: !current,
       error: current ? loaded.error : null,
     }),
@@ -106,7 +112,13 @@ export function SubscriptionsProvider({ children }) {
 export default function useSubscriptions() {
   const ctx = useContext(SubscriptionsContext)
   if (!ctx) throw new Error('useSubscriptions must be used inside <SubscriptionsProvider>')
-  const { subscriptions, loading, error } = ctx
+  const { subscriptions, active, loading, error } = ctx
+  // `subscriptions`: all of them; `active`: without the paused and cancelled ones.
   // Message built at render time so it follows the current language.
-  return { subscriptions, loading, error: error ? firestoreErrorMessage(error, 'loadSubscriptions') : '' }
+  return {
+    subscriptions,
+    active,
+    loading,
+    error: error ? firestoreErrorMessage(error, 'loadSubscriptions') : '',
+  }
 }

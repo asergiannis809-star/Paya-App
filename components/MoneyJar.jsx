@@ -35,7 +35,7 @@ const COINS = (() => {
       // askew, so the pile looks like coins dropped in rather than neat rows.
       const askew = rnd() < 0.2
       const coin = {
-        key: coins.length,
+        id: coins.length, // React key (not called `key`: the coin's fields are spread into <Coin>)
         x: x + (rnd() - 0.5) * 6,
         y: y + (rnd() - 0.5) * 2.8,
         rx: 9.2 + rnd() * 1.6,
@@ -191,7 +191,7 @@ export default function MoneyJar({
           {COINS.map((c) => {
             if (target === 0 || c.joinsAt > target) return null
             const drop = dropProgress(FILL_MS * fillTimeFor(c.joinsAt / target), elapsed)
-            return drop > 0 ? <Coin key={c.key} {...c} drop={drop} {...coinColors} /> : null
+            return drop > 0 ? <Coin key={c.id} {...c} drop={drop} {...coinColors} /> : null
           })}
         </G>
 
@@ -199,7 +199,7 @@ export default function MoneyJar({
         <Path d={BODY} fill="none" stroke={colors.ink} strokeWidth={3} strokeLinejoin="round" />
         <Rect x={20} y={3} width={60} height={12} rx={3} fill={colors.ink} />
 
-        {/* Past last month's total: extra coins drop onto the rim at the end */}
+        {/* Past the budget (or last month's total): extra coins drop onto the rim at the end */}
         {overflow && target >= 1 && (
           <G>
             {RIM_COINS.map((c) => {

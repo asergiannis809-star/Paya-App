@@ -16,6 +16,10 @@ export const DEFAULT_SETTINGS = {
   remindersEnabled: true,
   darkMode: false,
   soundsEnabled: true, // coin clinks on the Home jar
+  monthlyBudget: null, // { amount, currency } or null; the Home jar fills against it
+  budgetMode: 'fixed', // 'fixed': monthlyBudget + income; 'income': only the income logged
+  periodStartDay: 1, // budget periods start on this day of the month (1–28)
+  savingsFrom: null, // start of the first period whose leftover goes to savings (set once)
 }
 
 const SettingsContext = createContext(null)

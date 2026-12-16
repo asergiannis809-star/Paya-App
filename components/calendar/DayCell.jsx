@@ -2,11 +2,13 @@ import { Pressable, Text, View } from 'react-native'
 import { makeStyles } from '../../context/ThemeContext'
 import { useT } from '../../context/LanguageContext'
 import SubscriptionAvatar from '../SubscriptionAvatar'
+import ExpenseIcon from '../ExpenseIcon'
 
-const MAX_ICONS = 2 // subscription icons per day box; the rest show as "+N"
+const MAX_ICONS = 2 // icons per day box; the rest show as "+N"
 const ICON_SIZE = 20
 
-// One day of the month as a rounded box: the number at the top, payment icons at the bottom.
+// One day of the month as a rounded box: the number at the top, icons of that day's
+// subscription payments and expenses at the bottom.
 // `date` is null for the blank boxes before/after the month.
 export default function DayCell({ date, payments, isToday, isSelected, isPast, onPress }) {
   const styles = useStyles()
@@ -39,11 +41,11 @@ export default function DayCell({ date, payments, isToday, isSelected, isPast, o
       >
         {date.getDate()}
       </Text>
-      {/* Round icons of the subscriptions due that day, overlapping like avatars. */}
+      {/* Round icons of what's paid or due that day, overlapping like avatars. */}
       <View style={styles.icons}>
         {shown.map((p, i) => (
           <View
-            key={p.sub.id}
+            key={p.key}
             style={[
               styles.iconRing,
               i > 0 && styles.iconOverlap,
@@ -51,7 +53,11 @@ export default function DayCell({ date, payments, isToday, isSelected, isPast, o
               isSelected && styles.iconRingSelected,
             ]}
           >
-            <SubscriptionAvatar sub={p.sub} size={ICON_SIZE} radius={ICON_SIZE / 2} />
+            {p.kind === 'expense' ? (
+              <ExpenseIcon category={p.tx.category} size={ICON_SIZE} />
+            ) : (
+              <SubscriptionAvatar sub={p.sub} size={ICON_SIZE} radius={ICON_SIZE / 2} />
+            )}
           </View>
         ))}
         {extra > 0 && (

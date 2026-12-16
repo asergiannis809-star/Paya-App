@@ -3,14 +3,15 @@ import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from 're
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Constants from 'expo-constants'
-import { sendPasswordResetEmail } from 'firebase/auth'
-import { auth } from '../../../firebase/config'
+import { router } from 'expo-router'
 import { useAuth } from '../../../context/AuthContext'
 import useSubscriptions from '../../../hooks/useSubscriptions'
 import useUserSettings from '../../../hooks/useUserSettings'
 import { OptionSheet } from '../../../components/FormControls'
+import BudgetSheet from '../../../components/BudgetSheet'
 import { confirmAsync, firestoreErrorMessage, showMessage } from '../../../utils/feedback'
-import { CURRENCIES } from '../../../utils/subscriptions'
+import { CURRENCIES, formatMoney } from '../../../utils/subscriptions'
+import { PERIOD_START_DAYS } from '../../../utils/period'
 import { exportFileName, subscriptionsToCsv } from '../../../utils/export/csv'
 import { shareCsv } from '../../../utils/export/shareCsv'
 import { makeStyles, useTheme } from '../../../context/ThemeContext'
@@ -76,7 +77,8 @@ export default function Settings() {
   const { user, signOut } = useAuth()
   const { settings, updateSettings } = useUserSettings()
   const { subscriptions, loading: subsLoading } = useSubscriptions()
-  const [sheet, setSheet] = useState(null) // 'currency' | 'language' | 'reminders' | null
+  // 'budget' | 'budgetMode' | 'period' | 'currency' | 'language' | 'reminders' | null
+  const [sheet, setSheet] = useState(null)
   const [exporting, setExporting] = useState(false)
   const [permission, refreshPermission] = useNotificationPermission()
 
@@ -88,6 +90,21 @@ export default function Settings() {
       showMessage(t('settings.couldNotSave'), firestoreErrorMessage(err, 'saveSettings'))
     }
   }
+
+  // Budget sheet: throws a readable message, so the sheet can show it and stay open.
+  const saveBudget = (monthlyBudget) =>
+    updateSettings({ monthlyBudget }).catch((err) => {
+      console.warn('Failed to save budget', err?.code, err?.message)
+      throw new Error(firestoreErrorMessage(err, 'saveSettings'))
+    })
+  const budget = settings.monthlyBudget?.amount > 0 ? settings.monthlyBudget : null
+  const incomeMode = settings.budgetMode === 'income'
+  const budgetModeOptions = [
+    { value: 'fixed', label: t('budget.modeFixed') },
+    { value: 'income', label: t('budget.modeIncome') },
+  ]
+  const periodLabel = (day) => (day === 1 ? t('settings.periodFirst') : t('settings.periodDay', { day }))
+  const periodOptions = PERIOD_START_DAYS.map((day) => ({ value: day, label: periodLabel(day) }))
 
   const offerSystemSettings = async () => {
     const ok = await confirmAsync(
@@ -110,22 +127,6 @@ export default function Settings() {
     const state = await requestPermission()
     refreshPermission()
     if (state === 'denied') offerSystemSettings()
-  }
-
-  const handleAccount = async () => {
-    const ok = await confirmAsync(
-      t('settings.resetTitle'),
-      t('settings.resetMessage', { email: user?.email }),
-      t('settings.sendLink')
-    )
-    if (!ok) return
-    try {
-      await sendPasswordResetEmail(auth, user.email)
-      showMessage(t('settings.resetSentTitle'), t('settings.resetSentMessage', { email: user.email }))
-    } catch (err) {
-      console.warn('Password reset failed', err?.code, err?.message)
-      showMessage(t('settings.resetFailedTitle'), t('settings.resetFailedMessage'))
-    }
   }
 
   const handleExport = async () => {
@@ -160,11 +161,10 @@ export default function Settings() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: tabSpace }]}>
         <Text style={styles.title}>{t('settings.title')}</Text>
-        <Text style={styles.subtitle}>{t('settings.subtitle')}</Text>
 
         {/* Account */}
         <Pressable
-          onPress={handleAccount}
+          onPress={() => router.push('/account')}
           accessibilityRole="button"
           accessibilityHint={t('settings.accountHint')}
           style={({ pressed }) => [styles.accountCard, pressed && styles.pressed]}
@@ -182,6 +182,31 @@ export default function Settings() {
         {/* Preferences */}
         <Text style={styles.sectionLabel}>{t('settings.preferences')}</Text>
         <View style={styles.card}>
+          {/* Budget: based on a fixed amount or on income, and when each period starts */}
+          <SettingsRow
+            icon="pie-chart-outline"
+            title={t('budget.modeTitle')}
+            subtitle={incomeMode ? t('budget.modeIncomeSub') : t('budget.modeFixedSub')}
+            onPress={() => setSheet('budgetMode')}
+          />
+          {!incomeMode && (
+            <SettingsRow
+              icon="wallet-outline"
+              title={t('budget.title')}
+              subtitle={
+                budget
+                  ? t('budget.amountPerMonth', { amount: formatMoney(budget.amount, budget.currency) })
+                  : t('budget.notSet')
+              }
+              onPress={() => setSheet('budget')}
+            />
+          )}
+          <SettingsRow
+            icon="calendar-number-outline"
+            title={t('settings.periodStarts')}
+            subtitle={periodLabel(Number(settings.periodStartDay) || 1)}
+            onPress={() => setSheet('period')}
+          />
           <SettingsRow
             icon="cash-outline"
             title={t('settings.defaultCurrency')}
@@ -193,7 +218,13 @@ export default function Settings() {
             title={t('settings.language')}
             subtitle={labelFor(LANGUAGE_OPTIONS, lang)}
             onPress={() => setSheet('language')}
+            last
           />
+        </View>
+
+        {/* App settings: how the app itself behaves on this phone */}
+        <Text style={styles.sectionLabel}>{t('settings.appSettings')}</Text>
+        <View style={styles.card}>
           <SettingsRow
             icon="notifications-outline"
             title={t('settings.notifications')}
@@ -204,7 +235,12 @@ export default function Settings() {
                   ? t('settings.remindersBlocked')
                   : labelFor(REMINDER_OPTIONS, settings.remindersEnabled)
             }
-            onPress={remindersSupported ? handleNotificationsRow : undefined}
+            // On web there are no phone notifications: tapping explains where they work.
+            onPress={
+              remindersSupported
+                ? handleNotificationsRow
+                : () => showMessage(t('settings.remindersWebTitle'), t('settings.remindersWebMessage'))
+            }
             right={remindersSupported ? undefined : null}
           />
           <SettingsRow
@@ -251,18 +287,52 @@ export default function Settings() {
           />
         </View>
 
+        {/* Log out: red outline, white background */}
         <Pressable
           onPress={handleSignOut}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.logout, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
         >
           <Ionicons name="log-out-outline" size={20} color={colors.error} />
           <Text style={styles.logoutText}>{t('settings.logOut')}</Text>
         </Pressable>
 
+        {/* Delete account: solid red, white bold letters (opens the two-step flow) */}
+        <Pressable
+          onPress={() => router.push('/delete-account')}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
+          <Text style={styles.deleteText}>{t('deleteAccount.title')}</Text>
+        </Pressable>
+
         <Text style={styles.version}>{t('settings.version', { version })}</Text>
       </ScrollView>
 
+      <OptionSheet
+        visible={sheet === 'budgetMode'}
+        title={t('budget.modeTitle')}
+        options={budgetModeOptions}
+        value={incomeMode ? 'income' : 'fixed'}
+        onChange={(budgetMode) => save({ budgetMode })}
+        onClose={() => setSheet(null)}
+      />
+      <OptionSheet
+        visible={sheet === 'period'}
+        title={t('settings.periodStarts')}
+        options={periodOptions}
+        value={Number(settings.periodStartDay) || 1}
+        onChange={(periodStartDay) => save({ periodStartDay })}
+        onClose={() => setSheet(null)}
+      />
+      <BudgetSheet
+        visible={sheet === 'budget'}
+        budget={budget}
+        currency={settings.defaultCurrency}
+        onSave={saveBudget}
+        onClose={() => setSheet(null)}
+      />
       <OptionSheet
         visible={sheet === 'currency'}
         title={t('settings.defaultCurrency')}
@@ -309,11 +379,6 @@ const useStyles = makeStyles((c) => ({
     color: c.ink,
     fontSize: 32,
     fontWeight: '700',
-  },
-  subtitle: {
-    color: c.stone,
-    fontSize: 14,
-    marginTop: 4,
   },
 
   // Account
@@ -392,18 +457,39 @@ const useStyles = makeStyles((c) => ({
   },
 
   // Footer
-  logout: {
+  // Log out: red outline and letters on white
+  logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 10,
-    paddingVertical: 12,
-    marginTop: 20,
-    alignSelf: 'flex-start',
+    height: 52,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: c.error,
+    backgroundColor: '#FFFFFF',
+    marginTop: 24,
   },
   logoutText: {
     color: c.error,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
+  },
+  // Delete account: solid red, white bold letters
+  deleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: c.error,
+    marginTop: 10,
+  },
+  deleteText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
   },
   version: {
     color: c.stone,

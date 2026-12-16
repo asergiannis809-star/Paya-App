@@ -2,13 +2,27 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Each user can only read/write their own profile and subscriptions.
+    // Each user can only read/write their own profile, subscriptions and transactions.
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
 
       match /subscriptions/{subscriptionId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      // Expenses, income, subscription payments and savings.
+      match /transactions/{transactionId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    // Anonymous "why are you leaving?" answers, saved just before an account is deleted.
+    // Signed-in users can only add one (no reading, changing or deleting); read them in the
+    // Firebase console.
+    match /deletionFeedback/{feedbackId} {
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['reason', 'comment', 'createdAt'])
+        && (request.resource.data.comment == null || request.resource.data.comment.size() <= 500);
     }
   }
 }

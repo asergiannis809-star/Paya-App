@@ -50,3 +50,4 @@ export const upper = (text = '') =>
 const valueLabel = (group, value) => DICTS[current][group]?.[value] ?? en[group]?.[value] ?? value
 export const categoryLabel = (value) => valueLabel('categories', value)
 export const paymentMethodLabel = (value) => valueLabel('paymentMethods', value)
+export const expenseCategoryLabel = (value) => valueLabel('expenseCategories', value)

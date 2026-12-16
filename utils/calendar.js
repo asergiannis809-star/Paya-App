@@ -13,9 +13,9 @@ export const sameDay = (a, b) => a && b && dayKey(a) === dayKey(b)
 export const sameMonth = (a, b) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
 
-// Payments ({ sub, date }) → entries for formatTotals.
+// Calendar entries (see useMonthSummary) → entries for formatTotals.
 export const toEntries = (payments) =>
-  payments.map((p) => ({ amount: p.sub.price, currency: p.sub.currency }))
+  payments.map((p) => ({ amount: p.amount, currency: p.currency }))
 
 // Monday-first grid for the month; days outside the month are null. Always 6 weeks, so
 // every page of the calendar has the same height.

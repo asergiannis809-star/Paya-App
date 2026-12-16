@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import useUserSettings from '../hooks/useUserSettings'
 import { LANGUAGES, setLanguage, t } from '../i18n'
+import { isDeletingAccount } from '../utils/account'
 
 const STORAGE_KEY = 'paya.language'
 // Set when the language is picked while signed out (start screen); applied to the
@@ -38,6 +39,7 @@ export function LanguageProvider({ children }) {
   // Signed in with a pending or missing choice: save the device's choice to the account.
   useEffect(() => {
     if (!loaded || deviceLang === null) return
+    if (isDeletingAccount()) return // don't re-create the profile of an account being deleted
     if (pending || !accountLang) {
       updateSettings({ language: deviceLang })
         .then(() => {

@@ -1,62 +1,73 @@
-import Spacer from '../components/Spacer';
-import Logo from '../components/Logo';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import { StartArt } from '../components/onboarding/IntroArt';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated from 'react-native-reanimated';
-import { enterFade, enterFromBelow, enterUp, enterZoom } from '../constants/motion';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { Stack, router } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
-import { useAuth } from '../context/AuthContext';
-import { makeStyles, useTheme } from '../context/ThemeContext';
+import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { makeStyles } from '../context/ThemeContext';
 import { useT } from '../context/LanguageContext';
 
-// app/index.jsx is the first screen the app opens (route "/").
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+
+// Text and button rise in after the hero: one beat behind the logo, 80ms apart.
+const rise = (delay) => FadeInDown.duration(520).delay(delay).easing(EASE_OUT);
+
+// app/index.jsx is the first screen the app opens (route "/"), shown only when signed out;
+// a signed-in user is sent to Home by the root layout.
 export default function StartScreen() {
-  const { user } = useAuth();
-  const { colors } = useTheme();
   const { t } = useT();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  // The hero fills the width, but leaves room for the text on short phones.
+  const artSize = Math.min(width - 32, height * 0.48, 380);
+
+  // Press feedback: shrink a touch on press-in, back on release.
+  const scale = useSharedValue(1);
+  const buttonStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
+  const press = (to) => () => scale.set(withTiming(to, { duration: 120, easing: EASE_OUT }));
 
   return (
-    <View style={styles.container}>
-      {/* Header: the top bar for this screen. */}
-      <Stack.Screen
-        options={{
-          headerShown: false,
-          title: 'Paya',
-          headerStyle: { backgroundColor: colors.ink },
-          headerTintColor: colors.ivory,
-          headerTitleStyle: { fontWeight: '700' },
-          headerTitleAlign: 'center',
-        }}
-      />
+    <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
+      <Stack.Screen options={{ headerShown: false, title: 'Paya' }} />
 
       {/* Language choice, top-right. Saved on the device until the user signs in. */}
       <Animated.View
-        entering={enterFade(600)}
+        entering={FadeIn.duration(400).delay(700)}
         style={[styles.languageSwitcher, { top: insets.top + 12 }]}
       >
         <LanguageSwitcher />
       </Animated.View>
 
-      {/* Logo pops in, then the title, tagline and button follow. */}
-      <Animated.View entering={enterZoom()}>
-        <Logo size={160} style={styles.logo} />
-      </Animated.View>
-      <Spacer height={18}></Spacer>
+      {/* Hero: glow and orbit ring fade in, the logo lands, coins pop in one by one. */}
+      <View style={styles.hero}>
+        <StartArt size={artSize} />
+      </View>
 
-      <Animated.Text entering={enterUp(3)} style={styles.title}>Paya</Animated.Text>
-      <Animated.Text entering={enterUp(5)} style={styles.text}>{t('start.tagline')}</Animated.Text>
+      {/* Bottom block, where the thumb is. */}
+      <View style={styles.bottom}>
+        <Animated.Text entering={rise(380)} style={styles.title}>Paya</Animated.Text>
+        <Animated.Text entering={rise(460)} style={styles.text}>{t('start.tagline')}</Animated.Text>
 
-      <Animated.View entering={enterFromBelow(450)}>
-        <Pressable
-          onPress={() => router.push(user ? '/home' : '/auth')}
-          style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
-        >
-          <Text style={styles.buttonText}>{t('start.getStarted')}</Text>
-        </Pressable>
-      </Animated.View>
+        <Animated.View entering={rise(560)} style={[styles.buttonWrap, buttonStyle]}>
+          <Pressable
+            onPress={() => router.push('/auth')}
+            onPressIn={press(0.97)}
+            onPressOut={press(1)}
+            accessibilityRole="button"
+            style={styles.button}
+          >
+            <Text style={styles.buttonText}>{t('start.getStarted')}</Text>
+          </Pressable>
+        </Animated.View>
+      </View>
     </View>
   );
 }
@@ -65,42 +76,49 @@ const useStyles = makeStyles((c) => ({
   container: {
     flex: 1,
     backgroundColor: c.ivory, // app background
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   languageSwitcher: {
     position: 'absolute',
     right: 16,
+    zIndex: 1,
   },
-  logo: {
-    marginBottom: 24,
+  hero: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 40,
+  },
+  bottom: {
+    paddingHorizontal: 28,
+    alignItems: 'center',
   },
   title: {
     color: c.ink, // headlines
-    fontWeight: '700',
-    fontSize: 32,
+    fontWeight: '800',
+    fontSize: 44,
+    letterSpacing: -1,
   },
   text: {
     color: c.stone, // secondary text
-    fontSize: 18,
-    justifyContent: 'center',
-    marginHorizontal: 32,
+    fontSize: 17,
+    lineHeight: 24,
     textAlign: 'center',
-    marginTop: 8,
+    marginTop: 10,
+    maxWidth: 320,
+  },
+  buttonWrap: {
+    alignSelf: 'stretch',
+    marginTop: 36,
   },
   button: {
     backgroundColor: c.ink, // primary buttons
-    paddingVertical: 14,
-    paddingHorizontal: 40,
-    borderRadius: 12,
-    marginTop: 32,
-  },
-  buttonPressed: {
-    opacity: 0.7,
+    paddingVertical: 17,
+    borderRadius: 16,
+    alignItems: 'center',
   },
   buttonText: {
     color: c.ivory,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
 }));

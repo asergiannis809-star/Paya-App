@@ -1,12 +1,21 @@
+import { Fragment, useState } from 'react'
 import { Pressable, View } from 'react-native'
-import { makeStyles } from '../context/ThemeContext'
+import { router } from 'expo-router'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { makeStyles, useTheme } from '../context/ThemeContext'
+import { useT } from '../context/LanguageContext'
 import { TAB_BAR_HEIGHT, TAB_BAR_SIDE, useTabBarBottom } from '../constants/layout'
+import AddSheet from './AddSheet'
+
+// The + sits right after this tab (Calendar · Home · + · Settings).
+const ADD_AFTER = 'home'
 
 /**
  * Floating, pill-shaped tab bar with icons only, drawn by hand so the icons are spread
  * evenly and centred exactly (the stock bar keeps space for hidden labels and padding).
  * Used as the `tabBar` of the tabs layout; behaves like the stock bar: tap to switch,
  * tap the active tab again for its default action, long-press events, screen-reader labels.
+ * Also holds the raised + button, which opens a sheet: add an expense or a subscription.
  */
 export default function PillTabBar({
   state,
@@ -18,7 +27,15 @@ export default function PillTabBar({
   inactiveTint,
 }) {
   const styles = useStyles()
+  const { colors } = useTheme()
+  const { t } = useT()
   const bottom = useTabBarBottom()
+  const [addOpen, setAddOpen] = useState(false)
+
+  const openAdd = (route) => {
+    setAddOpen(false)
+    router.push(route)
+  }
 
   // Expo Router 58.1+ passes `emitter` + `navigateToTab` to a custom tab bar; older
   // versions passed `navigation`. Support both.
@@ -26,7 +43,22 @@ export default function PillTabBar({
   const goTo = (route) =>
     navigateToTab ? navigateToTab(route.key) : navigation.navigate(route.name, route.params)
 
+  const addButton = (
+    <View style={styles.item}>
+      <Pressable
+        onPress={() => setAddOpen(true)}
+        hitSlop={6}
+        accessibilityRole="button"
+        accessibilityLabel={t('addSheet.title')}
+        style={({ pressed }) => [styles.add, pressed && styles.addPressed]}
+      >
+        <Ionicons name="add" size={30} color={colors.hero} />
+      </Pressable>
+    </View>
+  )
+
   return (
+    <>
     <View style={[styles.bar, { bottom }]} accessibilityRole="tablist">
       {state.routes.map((route, index) => {
         const { options } = descriptors[route.key]
@@ -41,8 +73,8 @@ export default function PillTabBar({
         const onLongPress = () => emit({ type: 'tabLongPress', target: route.key })
 
         return (
+          <Fragment key={route.key}>
           <Pressable
-            key={route.key}
             onPress={onPress}
             onLongPress={onLongPress}
             accessibilityRole="tab"
@@ -52,9 +84,13 @@ export default function PillTabBar({
           >
             {options.tabBarIcon?.({ focused, color, size: 26 })}
           </Pressable>
+          {route.name === ADD_AFTER && addButton}
+          </Fragment>
         )
       })}
     </View>
+    <AddSheet visible={addOpen} onChoose={openAdd} onClose={() => setAddOpen(false)} />
+    </>
   )
 }
 
@@ -85,5 +121,27 @@ const useStyles = makeStyles((c) => ({
   },
   pressed: {
     opacity: 0.6,
+  },
+  // Raised + : a circle in the app's gold accent that lifts a little above the bar.
+  // The + itself uses `hero`, which stays dark in both themes, so it reads on the gold.
+  add: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: c.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ translateY: -12 }],
+    borderWidth: 4,
+    borderColor: c.ivory,
+    shadowColor: c.shadow,
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 12,
+  },
+  addPressed: {
+    opacity: 0.8,
+    transform: [{ translateY: -12 }, { scale: 0.94 }],
   },
 }))

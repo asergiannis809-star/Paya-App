@@ -5,10 +5,13 @@ import { deleteDoc, doc, getDoc, serverTimestamp, updateDoc } from 'firebase/fir
 import { db } from '../../../firebase/config'
 import { useAuth } from '../../../context/AuthContext'
 import SubscriptionForm from '../../../components/SubscriptionForm'
+import useSubscriptionKind from '../../../components/SubscriptionKind'
 import { useT } from '../../../context/LanguageContext'
 import { firestoreErrorMessage } from '../../../utils/feedback'
 import { makeStyles, useTheme } from '../../../context/ThemeContext'
-import { toDate } from '../../../utils/dates'
+import { isoDate, toDate } from '../../../utils/dates'
+import { startOfDay } from '../../../utils/subscriptions'
+import useTransactions, { clearRecordedPayments } from '../../../hooks/useTransactions'
 
 export default function EditSubscription() {
   const { colors } = useTheme()
@@ -16,6 +19,7 @@ export default function EditSubscription() {
   const { t } = useT()
   const { id } = useLocalSearchParams()
   const { user } = useAuth()
+  const { transactions } = useTransactions()
   const [initial, setInitial] = useState(null)
   const [error, setError] = useState('')
 
@@ -35,6 +39,8 @@ export default function EditSubscription() {
           cycle: String(data.cycle ?? 'monthly').toLowerCase(),
           firstPaymentDate: toDate(data.firstPaymentDate) ?? toDate(data.nextDate),
           trialEndsAt: toDate(data.trialEndsAt),
+          status: ['paused', 'cancelled'].includes(data.status) ? data.status : 'active',
+          statusChangedAt: toDate(data.statusChangedAt),
         })
       })
       .catch((err) => !cancelled && setError(firestoreErrorMessage(err, 'load')))
@@ -62,13 +68,59 @@ export default function EditSubscription() {
   }
 
   return (
+    <EditForm
+      initial={initial}
+      onSubmit={async (data) => {
+        await updateDoc(ref, { ...data, updatedAt: serverTimestamp() })
+        // New payment dates (first date or billing cycle changed): this month's recorded
+        // payments are cleared, so they're recorded again on the new dates. Earlier months
+        // stay as they were: they're history.
+        const scheduleChanged =
+          isoDate(startOfDay(data.firstPaymentDate.toDate())) !==
+            isoDate(initial.firstPaymentDate ? startOfDay(initial.firstPaymentDate) : null) ||
+          data.cycle !== initial.cycle ||
+          (data.customDays ?? null) !== (initial.customDays ?? null)
+        if (scheduleChanged) {
+          const now = new Date()
+          await clearRecordedPayments(
+            user.uid,
+            transactions,
+            String(id),
+            new Date(now.getFullYear(), now.getMonth(), 1)
+          )
+        }
+      }}
+      // Pause / cancel / resume: no payments or reminders while it's stopped. It stays in the
+      // list (and its payments in History), so it can be resumed.
+      onChangeStatus={(status) =>
+        updateDoc(ref, { status, statusChangedAt: serverTimestamp(), updatedAt: serverTimestamp() })
+      }
+      // Delete is for mistakes. Its recorded payments stay in History and past months' totals.
+      onDelete={() => deleteDoc(ref)}
+    />
+  )
+}
+
+// The form, once the subscription has loaded. The Popular / Manual tabs at the top show
+// which kind it is: a service from Paya's list (with its plan), or one typed in by hand.
+// Switching converts it (to Manual: keeps the name and price, drops the logo).
+function EditForm({ initial, onSubmit, onChangeStatus, onDelete }) {
+  const { t } = useT()
+  const { header, prefill, fieldsHidden } = useSubscriptionKind({ initial, keepOnManual: true })
+  return (
     <SubscriptionForm
       title={t('form.editTitle')}
       subtitle={t('form.editSubtitle')}
       submitLabel={t('form.editSubmit')}
       initial={initial}
-      onSubmit={(data) => updateDoc(ref, { ...data, updatedAt: serverTimestamp() })}
-      onDelete={() => deleteDoc(ref)}
+      header={header}
+      prefill={prefill}
+      fieldsHidden={fieldsHidden}
+      onSubmit={onSubmit}
+      status={initial.status}
+      statusChangedAt={initial.statusChangedAt}
+      onChangeStatus={onChangeStatus}
+      onDelete={onDelete}
     />
   )
 }

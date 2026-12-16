@@ -1,7 +1,10 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import {
+  EmailAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
 } from 'firebase/auth'
@@ -9,6 +12,7 @@ import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase/config'
 import { t } from '../i18n'
 import { cancelAllReminders } from '../utils/reminders'
+import { deleteUserData, setDeletingAccount } from '../utils/account'
 
 const AuthContext = createContext(null)
 
@@ -46,8 +50,29 @@ export function AuthProvider({ children }) {
     return firebaseSignOut(auth)
   }
 
+  // Deletes the account for good: checks the password first (Firebase only deletes an account
+  // after a recent sign-in), then all its data, its reminders on this device, and the login.
+  // Signing out follows by itself, and the start screen opens. Throws on failure (wrong
+  // password, no connection…); deleting again is safe.
+  const deleteAccount = async (password) => {
+    const current = auth.currentUser
+    if (!current) return
+    await reauthenticateWithCredential(
+      current,
+      EmailAuthProvider.credential(current.email, password)
+    )
+    setDeletingAccount(true)
+    try {
+      await deleteUserData(current.uid)
+      await cancelAllReminders().catch(() => {})
+      await deleteUser(current)
+    } finally {
+      setDeletingAccount(false)
+    }
+  }
+
   return (
-    <AuthContext.Provider value={{ user, initializing, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ user, initializing, signIn, signUp, signOut, deleteAccount }}>
       {children}
     </AuthContext.Provider>
   )

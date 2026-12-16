@@ -6,6 +6,7 @@ import { LanguageProvider, useT } from '../context/LanguageContext'
 import { useRef } from 'react'
 import useUserSettings, { SettingsProvider } from '../hooks/useUserSettings'
 import { SubscriptionsProvider } from '../hooks/useSubscriptions'
+import { TransactionsProvider } from '../hooks/useTransactions'
 
 // The root layout wraps every screen in the app folder.
 export default function RootLayout() {
@@ -13,11 +14,13 @@ export default function RootLayout() {
     <AuthProvider>
       <SettingsProvider>
         <SubscriptionsProvider>
-          <ThemeProvider>
-            <LanguageProvider>
-              <RootNavigator />
-            </LanguageProvider>
-          </ThemeProvider>
+          <TransactionsProvider>
+            <ThemeProvider>
+              <LanguageProvider>
+                <RootNavigator />
+              </LanguageProvider>
+            </ThemeProvider>
+          </TransactionsProvider>
         </SubscriptionsProvider>
       </SettingsProvider>
     </AuthProvider>
@@ -51,12 +54,11 @@ function RootNavigator() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.ivory } }}>
       {/* Transitions: start → sign-in rises from the bottom; entering the app
           (after sign-in, or from the start screen) cross-fades. */}
-      <Stack.Screen name="index" options={{ animation: 'fade' }} />
-
-      {/* Login/register: only when signed out */}
-      {/* Signing in makes this off-limits: go straight to Home (not the first tab in file order),
-          or to onboarding for a new account. */}
+      {/* Start screen and login/register: only when signed out. */}
+      {/* Signed in (also when the app opens with a saved session), these are off-limits: go
+          straight to Home (not the first tab in file order), or to onboarding for a new account. */}
       <Stack.Protected guard={!user || profilePending} redirectTo={home}>
+        <Stack.Screen name="index" options={{ animation: 'fade' }} />
         <Stack.Screen name="(auth)" options={{ animation: 'fade_from_bottom' }} />
       </Stack.Protected>
 

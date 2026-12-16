@@ -20,6 +20,7 @@ import {
   CYCLES,
   PAYMENT_METHODS,
   REMINDER_OPTIONS,
+  formatDate,
   startOfDay,
 } from '../utils/subscriptions'
 import { confirmAsync, firestoreErrorMessage } from '../utils/feedback'
@@ -45,6 +46,8 @@ const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({
  * - `prefill`: optional { key, values } — when `key` changes, the form takes `values`
  *   (name, price, currency, cycle, category, presetId). Used by the Popular tab.
  * - `fieldsHidden`: hide the fields and buttons (Popular tab before a service is picked).
+ * - `status` ('active' | 'paused' | 'cancelled'), `statusChangedAt`, `onChangeStatus(next)`:
+ *   optional (edit mode); shows Pause / Cancel, or Resume, above the Delete button.
  */
 export default function SubscriptionForm({
   title,
@@ -56,6 +59,9 @@ export default function SubscriptionForm({
   header,
   prefill,
   fieldsHidden = false,
+  status = 'active',
+  statusChangedAt = null,
+  onChangeStatus,
 }) {
   const { colors } = useTheme()
   const styles = useStyles()
@@ -102,7 +108,7 @@ export default function SubscriptionForm({
   }, [prefill?.key])
 
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(null) // null | 'saving' | 'deleting'
+  const [busy, setBusy] = useState(null) // null | 'saving' | 'deleting' | 'status'
 
   const handleSave = async () => {
     setError('')
@@ -134,6 +140,29 @@ export default function SubscriptionForm({
       router.back()
     } catch (err) {
       console.warn('Failed to save subscription', err?.code, err?.message)
+      setError(firestoreErrorMessage(err, 'save'))
+      setBusy(null)
+    }
+  }
+
+  // Pause, cancel or resume (asks first, except for resuming).
+  const handleStatus = async (next) => {
+    if (next !== 'active') {
+      const ok = await confirmAsync(
+        t(`form.status.${next}Title`),
+        t(`form.status.${next}Message`, { name: name.trim() || t('form.thisSubscription') }),
+        t(`form.status.${next}Confirm`),
+        next === 'cancelled'
+      )
+      if (!ok) return
+    }
+    setError('')
+    setBusy('status')
+    try {
+      await onChangeStatus(next)
+      router.back()
+    } catch (err) {
+      console.warn('Failed to change subscription status', err?.code, err?.message)
       setError(firestoreErrorMessage(err, 'save'))
       setBusy(null)
     }
@@ -375,6 +404,57 @@ export default function SubscriptionForm({
             )}
           </Pressable>
 
+          {/* Pause / Cancel, or (when stopped) Resume */}
+          {onChangeStatus && (
+            <View style={styles.statusCard}>
+              {status !== 'active' && (
+                <Text style={styles.statusText}>
+                  {t(`form.status.${status}Since`, {
+                    date: statusChangedAt ? formatDate(statusChangedAt) : '',
+                  })}
+                </Text>
+              )}
+              <View style={styles.statusRow}>
+                {status === 'active' ? (
+                  <>
+                    <Pressable
+                      onPress={() => handleStatus('paused')}
+                      disabled={!!busy}
+                      style={({ pressed }) => [styles.statusButton, (pressed || busy) && styles.pressed]}
+                    >
+                      <Text style={styles.statusButtonText}>{t('form.status.pause')}</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleStatus('cancelled')}
+                      disabled={!!busy}
+                      style={({ pressed }) => [styles.statusButton, (pressed || busy) && styles.pressed]}
+                    >
+                      <Text style={styles.statusButtonText}>{t('form.status.cancel')}</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable
+                    onPress={() => handleStatus('active')}
+                    disabled={!!busy}
+                    style={({ pressed }) => [
+                      styles.statusButton,
+                      styles.resumeButton,
+                      (pressed || busy) && styles.pressed,
+                    ]}
+                  >
+                    {busy === 'status' ? (
+                      <ActivityIndicator color={colors.hero} />
+                    ) : (
+                      <Text style={[styles.statusButtonText, styles.resumeText]}>
+                        {t('form.status.resume')}
+                      </Text>
+                    )}
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          )}
+
           {onDelete ? (
             <Pressable
               onPress={handleDelete}
@@ -597,6 +677,42 @@ const useStyles = makeStyles((c) => ({
     color: c.ivory,
     fontSize: 16,
     fontWeight: '700',
+  },
+  // Pause / Cancel / Resume
+  statusCard: {
+    marginTop: 10,
+  },
+  statusText: {
+    color: c.stone,
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  statusButton: {
+    flex: 1,
+    height: 50,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: c.card,
+  },
+  statusButtonText: {
+    color: c.ink,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  resumeButton: {
+    backgroundColor: c.accent,
+    borderColor: c.accent,
+  },
+  resumeText: {
+    color: c.hero,
   },
   deleteButton: {
     borderRadius: 14,
