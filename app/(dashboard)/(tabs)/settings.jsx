@@ -77,7 +77,7 @@ export default function Settings() {
   const { user, signOut } = useAuth()
   const { settings, updateSettings } = useUserSettings()
   const { subscriptions, loading: subsLoading } = useSubscriptions()
-  // 'budget' | 'budgetMode' | 'period' | 'currency' | 'language' | 'reminders' | null
+  // 'budget' | 'budgetMode' | 'period' | 'currency' | 'language' | 'reminders' | 'addButton' | null
   const [sheet, setSheet] = useState(null)
   const [exporting, setExporting] = useState(false)
   const [permission, refreshPermission] = useNotificationPermission()
@@ -102,6 +102,10 @@ export default function Settings() {
   const budgetModeOptions = [
     { value: 'fixed', label: t('budget.modeFixed') },
     { value: 'income', label: t('budget.modeIncome') },
+  ]
+  const addButtonOptions = [
+    { value: 'right', label: t('settings.addButtonRight') },
+    { value: 'left', label: t('settings.addButtonLeft') },
   ]
   const periodLabel = (day) => (day === 1 ? t('settings.periodFirst') : t('settings.periodDay', { day }))
   const periodOptions = PERIOD_START_DAYS.map((day) => ({ value: day, label: periodLabel(day) }))
@@ -177,6 +181,22 @@ export default function Settings() {
             <Text style={styles.accountEmail} numberOfLines={1}>{user?.email}</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.heroMuted} />
+        </Pressable>
+
+        {/* Paya Pro: the plans */}
+        <Pressable
+          onPress={() => router.push('/pro')}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.proCard, pressed && styles.pressed]}
+        >
+          <View style={styles.proIcon}>
+            <Ionicons name="sparkles" size={18} color={colors.hero} />
+          </View>
+          <View style={styles.rowBody}>
+            <Text style={styles.proTitle}>{t('pro.settingsTitle')}</Text>
+            <Text style={styles.proSub} numberOfLines={2}>{t('pro.settingsSub')}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.ink} />
         </Pressable>
 
         {/* Preferences */}
@@ -261,7 +281,6 @@ export default function Settings() {
             icon="volume-medium-outline"
             title={t('settings.soundEffects')}
             subtitle={t('settings.soundEffectsSubtitle')}
-            last
             right={
               <Switch
                 value={settings.soundsEnabled}
@@ -271,6 +290,14 @@ export default function Settings() {
                 ios_backgroundColor={colors.border}
               />
             }
+          />
+          {/* Where the + sits in the tab bar: right or left of Home */}
+          <SettingsRow
+            icon="swap-horizontal-outline"
+            title={t('settings.addButton')}
+            subtitle={labelFor(addButtonOptions, settings.addButtonSide)}
+            onPress={() => setSheet('addButton')}
+            last
           />
         </View>
 
@@ -316,6 +343,14 @@ export default function Settings() {
         options={budgetModeOptions}
         value={incomeMode ? 'income' : 'fixed'}
         onChange={(budgetMode) => save({ budgetMode })}
+        onClose={() => setSheet(null)}
+      />
+      <OptionSheet
+        visible={sheet === 'addButton'}
+        title={t('settings.addButton')}
+        options={addButtonOptions}
+        value={settings.addButtonSide === 'left' ? 'left' : 'right'}
+        onChange={(addButtonSide) => save({ addButtonSide })}
         onClose={() => setSheet(null)}
       />
       <OptionSheet
@@ -391,6 +426,37 @@ const useStyles = makeStyles((c) => ({
     borderRadius: 20,
     padding: 16,
     marginTop: 20,
+  },
+  // Paya Pro row, under the account card
+  proCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: c.accentSoft,
+    borderWidth: 1,
+    borderColor: c.accent,
+    borderRadius: 20,
+    padding: 16,
+    marginTop: 12,
+  },
+  proIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: c.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proTitle: {
+    color: c.ink,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  proSub: {
+    color: c.ink,
+    fontSize: 13,
+    marginTop: 2,
+    opacity: 0.75,
   },
   accountAvatar: {
     width: 44,

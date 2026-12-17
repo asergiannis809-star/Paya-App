@@ -2,12 +2,15 @@ import { formatDate, formatMoney, paymentsBetween } from '../subscriptions'
 import { t } from '../../i18n'
 
 export const REMINDER_HOUR = 9 // local time
+export const DECIDE_HOUR = 19 // the payment-day "Paid, keep or cancel?" notification
 export const PER_SUBSCRIPTION = 3 // upcoming payments scheduled ahead for each subscription
 export const MAX_SCHEDULED = 60 // iOS keeps at most 64 pending local notifications
 
 /**
  * Works out which reminders to schedule: for each subscription with "Remind me" on,
- * the next few payments, `daysBefore` days ahead at 9:00. Soonest first, capped.
+ * the next few payments, `daysBefore` days ahead at 9:00, and on each payment day at 19:00
+ * a "Paid, keep or cancel?" nudge (kind 'decide', which opens Home's payment card; not for
+ * a subscription the user chose to Keep, until then). Soonest first, capped.
  * Each subscription is expected to have { id, firstDate, cycle, customDays, reminder }.
  */
 export function planReminders(subs, now = new Date()) {
@@ -26,6 +29,10 @@ export function planReminders(subs, now = new Date()) {
       )
       if (at <= now) continue
       plans.push({ id: `reminder-${sub.id}-${payDate.getTime()}`, at, sub, payDate, daysBefore })
+      const decideAt = new Date(payDate.getFullYear(), payDate.getMonth(), payDate.getDate(), DECIDE_HOUR)
+      if (decideAt > now && !(sub.keptUntil && sub.keptUntil > payDate)) {
+        plans.push({ id: `decide-${sub.id}-${payDate.getTime()}`, kind: 'decide', at: decideAt, sub, payDate })
+      }
       if (++count >= PER_SUBSCRIPTION) break
     }
   }
@@ -62,8 +69,15 @@ export function pastReminders(subs, now = new Date(), days = 30) {
 }
 
 // Notification text, in the current language.
-export function reminderContent({ sub, payDate, daysBefore }) {
+export function reminderContent({ kind, sub, payDate, daysBefore }) {
   const name = sub.name
+  if (kind === 'decide') {
+    return {
+      title: t('notifications.decideTitle', { name, amount: formatMoney(sub.price, sub.currency) }),
+      body: t('notifications.decideBody'),
+      data: { subscriptionId: sub.id, decide: true },
+    }
+  }
   const title =
     daysBefore === 0
       ? t('notifications.titleToday', { name })

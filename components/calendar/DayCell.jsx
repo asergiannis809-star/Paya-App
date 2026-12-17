@@ -1,5 +1,6 @@
 import { Pressable, Text, View } from 'react-native'
-import { makeStyles } from '../../context/ThemeContext'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { makeStyles, useTheme } from '../../context/ThemeContext'
 import { useT } from '../../context/LanguageContext'
 import SubscriptionAvatar from '../SubscriptionAvatar'
 import ExpenseIcon from '../ExpenseIcon'
@@ -9,9 +10,12 @@ const ICON_SIZE = 20
 
 // One day of the month as a rounded box: the number at the top, icons of that day's
 // subscription payments and expenses at the bottom.
-// `date` is null for the blank boxes before/after the month.
-export default function DayCell({ date, payments, isToday, isSelected, isPast, onPress }) {
+// `date` is null for the blank boxes before/after the month. `trialEnds`: a free trial ends
+// that day (a small hourglass next to the number). `level` 0–3: how heavy the day is compared
+// with the month's busiest day; busier days get a deeper gold.
+export default function DayCell({ date, payments, level = 0, trialEnds, isToday, isSelected, isPast, onPress }) {
   const styles = useStyles()
+  const { colors } = useTheme()
   const { t } = useT()
   if (!date) return <View style={[styles.cell, styles.cellEmpty]} />
   const shown = payments.slice(0, MAX_ICONS)
@@ -22,25 +26,40 @@ export default function DayCell({ date, payments, isToday, isSelected, isPast, o
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected: isSelected }}
-      accessibilityLabel={t('calendar.dayA11y', { day: date.getDate(), count: payments.length })}
+      accessibilityLabel={
+        t('calendar.dayA11y', { day: date.getDate(), count: payments.length }) +
+        (trialEnds ? `, ${t('calendar.trialEnds')}` : '')
+      }
       style={({ pressed }) => [
         styles.cell,
         hasPayments && styles.cellPayments,
+        level === 2 && styles.cellLevel2,
+        level === 3 && styles.cellLevel3,
         isToday && styles.cellToday,
         isSelected && styles.cellSelected,
         pressed && styles.pressed,
       ]}
     >
-      <Text
-        style={[
-          styles.dayText,
-          isPast && styles.dayTextPast,
-          isToday && styles.dayTextToday,
-          isSelected && styles.dayTextSelected,
-        ]}
-      >
-        {date.getDate()}
-      </Text>
+      <View style={styles.topRow}>
+        <Text
+          style={[
+            styles.dayText,
+            isPast && styles.dayTextPast,
+            isToday && styles.dayTextToday,
+            isSelected && styles.dayTextSelected,
+          ]}
+        >
+          {date.getDate()}
+        </Text>
+        {trialEnds && (
+          <Ionicons
+            name="hourglass"
+            size={10}
+            color={isSelected ? colors.ivory : colors.accent}
+            style={styles.trialMark}
+          />
+        )}
+      </View>
       {/* Round icons of what's paid or due that day, overlapping like avatars. */}
       <View style={styles.icons}>
         {shown.map((p, i) => (
@@ -87,12 +106,27 @@ const useStyles = makeStyles((c) => ({
   cellPayments: {
     backgroundColor: c.accentSoft,
   },
+  // Busier days: the accent at higher opacity (hex alpha on the 6-digit accent).
+  cellLevel2: {
+    backgroundColor: `${c.accent}40`,
+  },
+  cellLevel3: {
+    backgroundColor: `${c.accent}70`,
+  },
   cellToday: {
     borderColor: c.ink,
   },
   cellSelected: {
     backgroundColor: c.ink,
     borderColor: c.ink,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  trialMark: {
+    marginTop: 1,
   },
   dayText: {
     color: c.ink,

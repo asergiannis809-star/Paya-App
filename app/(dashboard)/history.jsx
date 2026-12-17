@@ -33,10 +33,11 @@ import {
 import { categoryLabel, expenseCategoryLabel, locale, upper } from '../../i18n'
 
 // History of everything: expenses, subscription payments (as recorded when they went out,
-// at the price they had then) and money added to the budget, newest first, by month. The Subscriptions filter shows the subscriptions
-// themselves instead (to edit or delete them), as the old "All subscriptions" list did.
+// at the price they had then) and money added to the budget, newest first, by month. The
+// Subscriptions filter shows the subscriptions themselves instead (to edit or delete them), as
+// the old "All subscriptions" list did. Savings have their own screen (Home → piggy bank).
 // Open with ?filter=subscriptions (Home → Upcoming → View all) to start on that filter.
-const FILTERS = ['all', 'expenses', 'subscriptions', 'income', 'savings']
+const FILTERS = ['all', 'expenses', 'subscriptions', 'income']
 const STATUS_ORDER = { active: 0, paused: 1, cancelled: 2 }
 
 // Counts as spending: expenses and subscription payments that went out.
@@ -64,14 +65,6 @@ const HistoryRow = ({ entry, onPress }) => {
     )
     title = t('history.addedMoney')
     subtitle = entry.tx.note ? `${date} • ${entry.tx.note}` : date
-  } else if (entry.kind === 'saving') {
-    icon = (
-      <View style={styles.incomeIcon}>
-        <Ionicons name="sparkles" size={18} color={colors.accent} />
-      </View>
-    )
-    title = t('savings.entry')
-    subtitle = `${date} • ${t('savings.leftOver')}`
   } else {
     icon = <SubscriptionAvatar sub={entry.sub} size={40} radius={20} />
     title = entry.sub.name
@@ -92,11 +85,11 @@ const HistoryRow = ({ entry, onPress }) => {
       <Text
         style={[
           styles.priceText,
-          (entry.kind === 'income' || entry.kind === 'saving') && styles.priceIncome,
+          entry.kind === 'income' && styles.priceIncome,
           entry.skipped && styles.priceSkipped,
         ]}
       >
-        {entry.kind === 'income' || entry.kind === 'saving' ? '+' : ''}
+        {entry.kind === 'income' ? '+' : ''}
         {formatMoney(entry.amount, entry.currency)}
       </Text>
     </Pressable>
@@ -163,7 +156,8 @@ export default function History() {
     const subsById = new Map(subscriptions.map((sub) => [sub.id, sub]))
     const list = []
     transactions.forEach((tx) => {
-      if (!tx.date) return
+      // Savings are on their own screen (Home → piggy bank).
+      if (!tx.date || tx.type === 'saving') return
       list.push({
         key: `tx-${tx.id}`,
         kind: tx.type, // 'expense' | 'income' | 'subscription'
@@ -189,15 +183,13 @@ export default function History() {
       ? `${e.sub.name} ${categoryLabel(e.sub.category)}`
       : e.kind === 'income'
         ? `${t('history.addedMoney')} ${e.tx.note}`
-        : e.kind === 'saving'
-          ? `${t('savings.entry')} ${t('savings.title')}`
-          : `${e.tx.note} ${expenseCategoryLabel(e.tx.category)}`
+        : `${e.tx.note} ${expenseCategoryLabel(e.tx.category)}`
     ).toLowerCase()
 
   // Dated entries for the current filter, grouped by month (newest month first).
   const sections = useMemo(() => {
     if (filter === 'subscriptions') return []
-    const kinds = { all: null, expenses: 'expense', income: 'income', savings: 'saving' }
+    const kinds = { all: null, expenses: 'expense', income: 'income' }
     const wanted = kinds[filter]
     const byMonth = new Map()
     entries
@@ -274,7 +266,7 @@ export default function History() {
 
   const openEntry = (e) => {
     if (e.kind === 'expense') router.push(`/edit-expense/${e.tx.id}`)
-    else setEditing(e) // income, a saving, or a subscription payment
+    else setEditing(e) // income or a subscription payment
   }
 
   const deleteSubscription = async (item) => {
@@ -317,11 +309,7 @@ export default function History() {
         }
       )
     }
-    const saving = editing.kind === 'saving'
-    const ok = await confirmAsync(
-      t(saving ? 'savings.removeTitle' : 'history.removeAddedTitle'),
-      t(saving ? 'savings.removeMessage' : 'history.removeAddedMessage')
-    )
+    const ok = await confirmAsync(t('history.removeAddedTitle'), t('history.removeAddedMessage'))
     if (!ok) return false // keep the sheet open
     return deleteTransaction(user.uid, editing.tx.id).catch((err) => {
       throw new Error(firestoreErrorMessage(err, 'delete'))
@@ -473,11 +461,7 @@ export default function History() {
       <AmountSheet
         visible={!!editing}
         title={
-          editing?.kind === 'subscription'
-            ? editing.sub.name
-            : editing?.kind === 'saving'
-              ? t('savings.entry')
-              : t('history.addedMoney')
+          editing?.kind === 'subscription' ? editing.sub.name : t('history.addedMoney')
         }
         text={sheetText()}
         currency={editing?.currency ?? 'EUR'}
@@ -487,9 +471,7 @@ export default function History() {
         removeLabel={
           editing?.kind === 'subscription'
             ? t(editing.skipped ? 'history.markPaid' : 'history.markSkipped')
-            : editing?.kind === 'saving'
-              ? t('savings.remove')
-              : t('history.removeAdded')
+            : t('history.removeAdded')
         }
         onRemove={removeOrSkip}
         onClose={() => setEditing(null)}

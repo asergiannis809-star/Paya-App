@@ -3,14 +3,17 @@ import { useEffect, useMemo, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { router } from 'expo-router'
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
+import { router, useIsFocused } from 'expo-router'
 import useSubscriptions from '../../../hooks/useSubscriptions'
-import useTransactions, { addIncome } from '../../../hooks/useTransactions'
+import useTransactions, { addIncome, clearSpending } from '../../../hooks/useTransactions'
 import { spendingBetween } from '../../../utils/spending'
 import { formatPeriod, periodContaining, previousPeriod } from '../../../utils/period'
 import { useAuth } from '../../../context/AuthContext'
 import AmountSheet from '../../../components/AmountSheet'
-import { firestoreErrorMessage } from '../../../utils/feedback'
+import BudgetSheet from '../../../components/BudgetSheet'
+import { confirmAsync, firestoreErrorMessage, showMessage } from '../../../utils/feedback'
+import { OptionSheet } from '../../../components/FormControls'
 import {
   cycleLabel,
   formatMoney,
@@ -21,31 +24,25 @@ import { makeStyles, useTheme } from '../../../context/ThemeContext'
 import { useTabBarSpace } from '../../../constants/layout'
 import SubscriptionAvatar from '../../../components/SubscriptionAvatar'
 import MoneyJar from '../../../components/MoneyJar'
+import PaymentDecisions from '../../../components/PaymentDecisions'
+import { decisionsSince, pendingDecisions } from '../../../utils/decisions'
 import NotificationsPanel from '../../../components/NotificationsPanel'
 import InfoBubble from '../../../components/InfoBubble'
 import useUserSettings from '../../../hooks/useUserSettings'
 import { pastReminders } from '../../../utils/reminders/plan'
 import Animated from 'react-native-reanimated'
-import { enterFade, enterUp } from '../../../constants/motion'
+import { enterFade, enterUp, listLayout } from '../../../constants/motion'
 import { useT } from '../../../context/LanguageContext'
-import { categoryLabel, locale, t, upper } from '../../../i18n'
+import { categoryLabel, t } from '../../../i18n'
 
 const UPCOMING_COUNT = 3
 const SEEN_KEY = 'paya.notificationsSeenAt'
-// How the budget jar's big number is shown: 'percent' or 'amount' (saved on the device).
-const JAR_VIEW_KEY = 'paya.jarView'
-const JAR_VIEWS = ['percent', 'amount']
+// Which the jar shows big, with a budget: 'percent' (58%) or 'amount' (€460). Saved on the device.
+const JAR_FIRST_KEY = 'paya.jarFirst'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // Muted colours for the "Where it goes" bar, in order of spend.
 const CATEGORY_COLORS = ['#D9534F', '#5E8B6A', '#C9A23A', '#B8A6E0', '#6FA8C7', '#C98A5E', '#8C8780']
-
-// "Tuesday, 17 November" / "Τρίτη, 17 Νοεμβρίου"
-const formatHeaderDate = (d) =>
-  `${d.toLocaleDateString(locale(), { weekday: 'long' })}, ${d.toLocaleDateString(locale(), {
-    day: 'numeric',
-    month: 'long',
-  })}`
 
 const relativeDay = (date, today) => {
   const days = Math.round((startOfDay(date) - today) / DAY_MS)
@@ -89,29 +86,34 @@ const UpcomingRow = ({ sub, today }) => {
 
 export default function Home() {
   const { colors } = useTheme()
+  const isFocused = useIsFocused() // the jar plays changes (coins lost or added) only on screen
   const styles = useStyles()
   const tabSpace = useTabBarSpace() // room for the floating tab bar
   const { t } = useT()
   // Paused and cancelled subscriptions are left out of Home (their recorded payments still
   // count in the months they were made).
-  const { active: subscriptions, subscriptions: allSubscriptions, loading, error } = useSubscriptions()
+  const { active: subscriptions, loading, error } = useSubscriptions()
   const { transactions, loading: txLoading } = useTransactions()
-  const { settings } = useUserSettings()
+  const { settings, updateSettings } = useUserSettings()
   const today = startOfDay(new Date())
 
   // Bell → panel of recent reminders. `seenAt` (saved on the device) is when the panel was
   // last opened; reminders after it count as new and show a dot on the bell.
   const { user } = useAuth()
   const [addMoneyOpen, setAddMoneyOpen] = useState(false)
-  const [jarView, setJarView] = useState('percent')
+  const [budgetOpen, setBudgetOpen] = useState(false)
+  const [clearOpen, setClearOpen] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [jarFirst, setJarFirst] = useState('percent')
   useEffect(() => {
-    AsyncStorage.getItem(JAR_VIEW_KEY)
-      .then((v) => JAR_VIEWS.includes(v) && setJarView(v))
+    AsyncStorage.getItem(JAR_FIRST_KEY)
+      .then((v) => (v === 'amount' || v === 'percent') && setJarFirst(v))
       .catch(() => {})
   }, [])
-  const changeJarView = (view) => {
-    setJarView(view)
-    AsyncStorage.setItem(JAR_VIEW_KEY, view).catch(() => {})
+  const swapJarFirst = () => {
+    const next = jarFirst === 'percent' ? 'amount' : 'percent'
+    setJarFirst(next)
+    AsyncStorage.setItem(JAR_FIRST_KEY, next).catch(() => {})
   }
   const [panelOpen, setPanelOpen] = useState(false)
   const [seenAt, setSeenAt] = useState(null)
@@ -195,6 +197,17 @@ export default function Home() {
         ? paidSoFar / reference
         : 0
 
+    // Already spoken for: subscriptions still due after today this period. With a budget,
+    // that part of what's left isn't really free; the jar shows it as darker coins at the
+    // bottom, and "free to spend" is what's left after them.
+    const dueLater = spending.filter(
+      (p) => p.kind === 'subscription' && p.date > today && p.currency === main
+    )
+    jar.due = budget ? dueLater.reduce((sum, p) => sum + p.amount, 0) : 0
+    jar.dueCount = budget ? dueLater.length : 0
+    jar.free = Math.max(0, jar.left - jar.due)
+    jar.reserved = budget && reference > 0 ? Math.min(jar.left, jar.due) / reference : 0
+
     const upcoming = subscriptions
       .filter((s) => s.nextDate)
       .sort((a, b) => a.nextDate - b.nextDate)
@@ -230,20 +243,48 @@ export default function Home() {
   ])
 
   const { main, total, others, diff, upcoming, categories, jar } = summary
+  // The free / set-aside split, when subscriptions are still due and the budget isn't gone.
+  // Clear all: refill the jar by clearing spending (this period, or all time), after a
+  // confirmation. Expenses are deleted; subscription payments are marked as not having
+  // happened; income, subscriptions and the savings jar stay.
+  const clearAll = async (scope) => {
+    const ok = await confirmAsync(
+      t(scope === 'all' ? 'home.clearAllTitleAll' : 'home.clearAllTitlePeriod'),
+      t(scope === 'all' ? 'home.clearAllMessageAll' : 'home.clearAllMessagePeriod'),
+      t('home.clearAllConfirm')
+    )
+    if (!ok) return
+    setClearing(true)
+    try {
+      await clearSpending(user.uid, transactions, scope === 'all' ? null : period.start)
+    } catch (err) {
+      console.warn('Failed to clear spending', err?.code, err?.message)
+      showMessage(t('home.clearAllFailed'), firestoreErrorMessage(err, 'delete'))
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  // Payments waiting for a decision (Paid / Keep / Later / Cancel), and how many were decided
+  // this period (the progress line).
+  const toDecide = useMemo(
+    () => pendingDecisions(subscriptions, transactions),
+    [subscriptions, transactions]
+  )
+  const decidedThisPeriod = decisionsSince(transactions, period.start)
+
+  const amountFirst = jar.hasBudget && jarFirst === 'amount'
+
+  const showReserved = jar.hasBudget && !jar.noIncome && jar.due > 0 && jar.over === 0
 
   // The savings jar: what was left at the end of each finished period (useSavingsSync).
-  const savings = useMemo(() => {
-    const list = transactions.filter((tx) => tx.type === 'saving' && tx.currency === main)
-    const latest = list.reduce((a, b) => (!a || b.date > a.date ? b : a), null)
-    // What the cancelled subscriptions no longer cost each month.
-    const cancelled = allSubscriptions.filter((s) => s.status === 'cancelled' && s.currency === main)
-    return {
-      total: list.reduce((sum, tx) => sum + tx.amount, 0),
-      last: latest?.amount ?? 0,
-      cancelledCount: cancelled.length,
-      cancelledMonthly: cancelled.reduce((sum, s) => sum + s.monthly, 0),
-    }
-  }, [transactions, allSubscriptions, main])
+  const savingsTotal = useMemo(
+    () =>
+      transactions
+        .filter((tx) => tx.type === 'saving' && tx.currency === main)
+        .reduce((sum, tx) => sum + tx.amount, 0),
+    [transactions, main]
+  )
   const diffText =
     Math.abs(diff) < 0.005
       ? t('home.sameAsLast')
@@ -251,12 +292,28 @@ export default function Home() {
           amount: formatMoney(Math.abs(diff), main),
         })
 
+  const topLabel = t(!loading && !txLoading && !jar.hasBudget ? 'home.yourMonth' : 'home.yourBudget')
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: tabSpace }]}>
         <View style={styles.topRow}>
-          <Text style={styles.dateLabel}>{upper(t('home.todayIs'))}</Text>
+          {/* Leads into the jar below: "Your budget…" (or "This month…" with no budget).
+              Big, beside the icons, wrapping onto a second line to fill the space above the jar. */}
+          <Text style={styles.topLabel}>
+            {topLabel}
+          </Text>
           <View style={styles.topActions}>
+          {/* Savings jar: what was left at the end of each period (its own screen) */}
+          <Pressable
+            onPress={() => router.push('/savings')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={`${t('savings.title')}: ${formatMoney(savingsTotal, main)}`}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <MaterialCommunityIcons name="piggy-bank-outline" size={24} color={colors.ink} />
+          </Pressable>
           {/* History of everything spent and added */}
           <Pressable
             onPress={() => router.push('/history')}
@@ -280,9 +337,6 @@ export default function Home() {
           </Pressable>
           </View>
         </View>
-        {/* Today's date as the page title */}
-        <Text style={styles.title}>{formatHeaderDate(today)}</Text>
-
         {/* This month: a jar that fills up against the budget (or last month) */}
         <Animated.View entering={enterUp(0)} style={styles.hero}>
           {loading || txLoading ? (
@@ -291,13 +345,11 @@ export default function Home() {
             <>
               {/* The jar is the centrepiece of Home, with the percentage underneath */}
               <View style={styles.jarStack}>
-                {/* The jar, centred; with a budget, "Add money" sits to its right (an
-                    empty spacer of the same width on the left keeps the jar centred). */}
-                <View style={styles.jarRow}>
-                {jar.hasBudget && <View style={styles.jarSide} />}
                 <MoneyJar
                   width={170}
                   fill={jar.fill}
+                  reserved={jar.reserved}
+                  active={isFocused} // changes play when Home is back on screen
                   overflow={!jar.hasBudget && jar.over > 0} // an emptied budget jar has no rim coins
                   sound={settings.soundsEnabled}
                   accessibilityLabel={t(jar.hasBudget ? 'home.jarBudgetA11y' : 'home.jarA11y', {
@@ -305,72 +357,72 @@ export default function Home() {
                     paid: formatMoney(jar.paid, main),
                     left: formatMoney(jar.left, main),
                     reference: formatMoney(jar.reference, main),
-                  })}
+                  }) +
+                    (showReserved
+                      ? `. ${t('home.freeToSpend', { amount: formatMoney(jar.free, main) })}, ${t('home.setAside', { count: jar.dueCount, amount: formatMoney(jar.due, main) })}`
+                      : '')}
                 />
-                {jar.hasBudget && (
-                  <View style={styles.jarSide}>
-                    <Pressable
-                      onPress={() => setAddMoneyOpen(true)}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('home.editMoney')}
-                      style={({ pressed }) => [styles.addMoney, pressed && styles.pressed]}
-                    >
-                      <Ionicons name="pencil" size={20} color={colors.hero} />
-                    </Pressable>
-                    <Text style={styles.addMoneyText} numberOfLines={2}>
-                      {t('home.editMoney')}
-                    </Text>
-                  </View>
-                )}
-                </View>
                 <View style={styles.jarText}>
-                  {/* With a budget, the big number is the share left (92%) or the amount
-                      left (€460.00), as picked in the pill tabs underneath. */}
-                  <Text
-                    style={[styles.jarPercent, jar.hasBudget && jar.over > 0 && styles.jarPercentOver]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                  >
-                    {jar.hasBudget && jarView === 'amount'
-                      ? formatMoney(jar.left, main)
-                      : `${Math.round(jar.fill * 100)}%`}
-                  </Text>
-                  <Text style={styles.jarCaption}>
-                    {jar.noIncome
-                      ? t('home.noIncomeYet')
-                      : jar.hasBudget && jarView === 'amount'
-                      ? jar.over > 0
-                        ? t('home.jarBudgetGone')
-                        : t('home.jarLeftOf', { amount: formatMoney(jar.reference, main) })
-                      : t(
-                          jar.hasBudget
-                            ? jar.over > 0
-                              ? 'home.jarBudgetGone'
-                              : 'home.jarOfBudget'
-                            : jar.hasLastMonth
-                              ? 'home.jarOfLast'
-                              : 'home.jarOfThis'
-                        )}
-                  </Text>
+                  {/* The big number is the share (with a budget: of it left). With a budget,
+                      the ⇄ button beside it switches to the amount left. */}
+                  <View style={styles.jarNumberRow}>
+                    {jar.hasBudget && <View style={styles.swapSpacer} />}
+                    <Text
+                      style={[
+                        styles.jarPercent,
+                        jar.hasBudget && styles.jarNumberFixed,
+                        jar.hasBudget && jar.over > 0 && styles.jarPercentOver,
+                      ]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {amountFirst ? formatMoney(jar.left, main) : `${Math.round(jar.fill * 100)}%`}
+                    </Text>
+                    {jar.hasBudget && (
+                      <Pressable
+                        onPress={swapJarFirst}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel={t(amountFirst ? 'home.showPercentFirst' : 'home.showAmountFirst')}
+                        style={({ pressed }) => [styles.swapButton, pressed && styles.pressed]}
+                      >
+                        <MaterialCommunityIcons name="swap-horizontal-bold" size={24} color={colors.ink} />
+                      </Pressable>
+                    )}
+                  </View>
+                  {/* Only when the jar is empty because no income is in yet: how to fill it.
+                      The exact amounts (left of, over by) are in the ⓘ bubble. */}
+                  {jar.noIncome && <Text style={styles.jarCaption}>{t('home.noIncomeYet')}</Text>}
+                  {/* Budget actions: one dark capsule under the numbers, with Add money as a
+                      gold pill inset on the left and Edit budget beside it. Clear all lives in
+                      the Edit budget sheet. */}
                   {jar.hasBudget && (
-                    <View style={styles.viewTabs} accessibilityRole="tablist">
-                      {JAR_VIEWS.map((view) => {
-                        const active = view === jarView
-                        return (
-                          <Pressable
-                            key={view}
-                            onPress={() => changeJarView(view)}
-                            accessibilityRole="tab"
-                            accessibilityState={{ selected: active }}
-                            style={[styles.viewTab, active && styles.viewTabActive]}
-                          >
-                            <Text style={[styles.viewTabText, active && styles.viewTabTextActive]}>
-                              {t(view === 'amount' ? 'home.viewAmount' : 'home.viewPercent')}
-                            </Text>
-                          </Pressable>
-                        )
-                      })}
+                    <View style={styles.jarActions}>
+                      <Pressable
+                        onPress={() => setAddMoneyOpen(true)}
+                        hitSlop={{ top: 6, bottom: 6, left: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('home.addMoney')}
+                        style={({ pressed }) => [styles.actionPill, styles.actionPillMain, pressed && styles.pressed]}
+                      >
+                        <Ionicons name="add" size={18} color={colors.hero} />
+                        <Text style={[styles.actionText, styles.actionTextMain]}>{t('home.addMoney')}</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setBudgetOpen(true)}
+                        disabled={clearing}
+                        hitSlop={{ top: 6, bottom: 6, right: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('home.editBudgetA11y')}
+                        style={({ pressed }) => [styles.actionPill, (pressed || clearing) && styles.pressed]}
+                      >
+                        {clearing ? (
+                          <ActivityIndicator size="small" color={colors.heroText} />
+                        ) : (
+                          <Ionicons name="pencil" size={14} color={colors.heroText} />
+                        )}
+                        <Text style={styles.actionText}>{t('home.editBudget')}</Text>
+                      </Pressable>
                     </View>
                   )}
                   {/* No budget yet: a nudge to set one (Settings → Monthly budget). */}
@@ -425,6 +477,24 @@ export default function Home() {
                       </Text>
                     )
                   )}
+                  {/* Free to spend (gold) and set aside for subscriptions still due (bronze):
+                      also the key to the jar's two coin colours. */}
+                  {showReserved && (
+                    <View style={styles.reservedList}>
+                      <View style={styles.reservedItem}>
+                        <View style={[styles.reservedDot, { backgroundColor: colors.coinFace }]} />
+                        <Text style={[styles.freeText, jar.free === 0 && styles.freeTextNone]}>
+                          {t('home.freeToSpend', { amount: formatMoney(jar.free, main) })}
+                        </Text>
+                      </View>
+                      <View style={styles.reservedItem}>
+                        <View style={[styles.reservedDot, { backgroundColor: colors.reservedFace }]} />
+                        <Text style={styles.reservedText}>
+                          {t('home.setAside', { count: jar.dueCount, amount: formatMoney(jar.due, main) })}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
                   {jar.added > 0 && (
                     <Text style={styles.heroSub}>
                       {t(incomeMode ? 'home.incomeIsBudget' : 'home.addedThisMonth', {
@@ -455,38 +525,29 @@ export default function Home() {
           )}
         </Animated.View>
 
-        {/* Savings jar: tap for the full list (History → Savings) */}
+        {/* Payments to decide on: the core loop (Paid / Keep / Later / Cancel) */}
+        {/* (Shows nothing when there's nothing to decide and no decision moment showing.) */}
         {!loading && !txLoading && (
-          <Animated.View entering={enterUp(1)}>
-            <Pressable
-              onPress={() => router.push({ pathname: '/history', params: { filter: 'savings' } })}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.savingsCard, pressed && styles.pressed]}
-            >
-              <View style={styles.savingsIcon}>
-                <Ionicons name="sparkles" size={20} color={colors.hero} />
-              </View>
-              <View style={styles.cardBody}>
-                <Text style={styles.savingsTitle}>{t('savings.title')}</Text>
-                <Text style={styles.savingsSub} numberOfLines={2}>
-                  {savings.last > 0
-                    ? t('savings.lastPeriod', { amount: formatMoney(savings.last, main) })
-                    : t('savings.hint')}
-                </Text>
-                {savings.cancelledCount > 0 && (
-                  <Text style={styles.savingsSub} numberOfLines={2}>
-                    {t('savings.cancelled', {
-                      count: savings.cancelledCount,
-                      amount: formatMoney(savings.cancelledMonthly, main),
-                    })}
+          <PaymentDecisions
+            uid={user.uid}
+            pending={toDecide}
+            sound={settings.soundsEnabled}
+            header={(
+              <View style={styles.sectionRow}>
+                <Text style={styles.sectionTitle}>{t('decide.title')}</Text>
+                {decidedThisPeriod > 0 && (
+                  <Text style={styles.decidedCount}>
+                    {t('decide.progress', { count: decidedThisPeriod })}
                   </Text>
                 )}
               </View>
-              <Text style={styles.savingsAmount}>{formatMoney(savings.total, main)}</Text>
-            </Pressable>
-          </Animated.View>
+            )}
+          />
         )}
 
+        {/* Everything below the payment cards glides up or down when a card comes or goes,
+            instead of jumping. */}
+        <Animated.View layout={listLayout}>
         {/* Upcoming */}
         <View style={styles.sectionRow}>
           <Text style={styles.sectionTitle}>{t('home.upcoming')}</Text>
@@ -512,8 +573,7 @@ export default function Home() {
             ))}
           </View>
         )}
-
-        {/* Where it goes */}
+        {/* Where it goes: a summary to glance at, what the money went on */}
         {categories.length > 0 && (
           <Animated.View entering={enterFade(300)}>
             <Text style={[styles.sectionTitle, styles.whereTitle]}>{t('home.whereItGoes')}</Text>
@@ -537,6 +597,30 @@ export default function Home() {
             </View>
           </Animated.View>
         )}
+
+        {/* Ask Paya, the AI assistant: always last, always there */}
+        {!loading && !txLoading && (
+          <Animated.View entering={enterUp(1)}>
+            <Pressable
+              onPress={() => router.push('/ask-paya')}
+              accessibilityRole="button"
+              accessibilityLabel={t('assistant.open')}
+              style={({ pressed }) => [styles.assistantCard, pressed && styles.pressed]}
+            >
+              <View style={styles.assistantIcon}>
+                <Ionicons name="sparkles" size={20} color={colors.hero} />
+              </View>
+              <View style={styles.cardBody}>
+                <Text style={styles.assistantTitle}>{t('assistant.title')}</Text>
+                <Text style={styles.assistantSub} numberOfLines={2}>
+                  {t('assistant.cardHint')}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.accent} />
+            </Pressable>
+          </Animated.View>
+        )}
+        </Animated.View>
       </ScrollView>
 
       {/* Add money: extra money for this month's budget, saved as income for today. */}
@@ -553,6 +637,46 @@ export default function Home() {
           })
         }
         onClose={() => setAddMoneyOpen(false)}
+      />
+
+      {/* Clear all: which spending to clear (then a confirmation) */}
+      <OptionSheet
+        visible={clearOpen}
+        title={t('home.clearAllChoose')}
+        options={[
+          {
+            value: 'period',
+            label: t('home.clearAllPeriod', { range: formatPeriod(period) }),
+          },
+          { value: 'all', label: t('home.clearAllEverything') },
+        ]}
+        value={null}
+        // After the sheet has closed, so the confirmation isn't shown over it.
+        onChange={(scope) => setTimeout(() => clearAll(scope), 350)}
+        onClose={() => setClearOpen(false)}
+      />
+
+      {/* Edit budget: the monthly budget, same sheet as Settings → Monthly budget. With
+          "budget based on income", setting an amount switches to a fixed budget (the sheet
+          says so); removing it leaves the mode alone. */}
+      <BudgetSheet
+        visible={budgetOpen}
+        budget={fixedBudget}
+        currency={settings.defaultCurrency}
+        text={incomeMode ? t('home.editBudgetIncomeText') : undefined}
+        // Clear all: rare and destructive, so it lives here and not on Home.
+        // Opens after the sheet has closed.
+        linkLabel={t('home.clearAll')}
+        onLink={() => setTimeout(() => setClearOpen(true), 350)}
+        onSave={(monthlyBudget) =>
+          updateSettings(
+            monthlyBudget && incomeMode ? { monthlyBudget, budgetMode: 'fixed' } : { monthlyBudget }
+          ).catch((err) => {
+            console.warn('Failed to save budget', err?.code, err?.message)
+            throw new Error(firestoreErrorMessage(err, 'save'))
+          })
+        }
+        onClose={() => setBudgetOpen(false)}
       />
 
       <NotificationsPanel
@@ -579,12 +703,22 @@ const useStyles = makeStyles((c) => ({
   topActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    height: 40, // one heading line tall, so the icons sit level with it
     gap: 18,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start', // the icons stay level with the first line of the heading
+  },
+  // "YOUR BUDGET…", top left
+  topLabel: {
+    flexShrink: 1,
+    color: c.ink,
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: '800',
+    marginRight: 16,
   },
   // Unread dot on the bell
   bellDot: {
@@ -598,26 +732,13 @@ const useStyles = makeStyles((c) => ({
     borderWidth: 1.5,
     borderColor: c.ivory,
   },
-  dateLabel: {
-    color: c.stone,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
-  title: {
-    color: c.ink,
-    fontSize: 30,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-
   // Hero card
   // The jar: big and centred, sitting on the page (no card around it).
   hero: {
     alignItems: 'center',
     paddingTop: 28,
     paddingBottom: 12,
-    marginTop: 8,
+    marginTop: 28, // breathing room between the heading and the jar
   },
   infoButton: {
     position: 'absolute',
@@ -627,75 +748,114 @@ const useStyles = makeStyles((c) => ({
   jarStack: {
     alignItems: 'center',
   },
-  jarRow: {
+  // Add money · Edit budget: one dark capsule (like the Ask Paya card) under the numbers
+  jarActions: {
+    flexDirection: 'row',
+    alignSelf: 'center',
+    padding: 4,
+    borderRadius: 26,
+    backgroundColor: c.hero,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    marginTop: 16,
+  },
+  actionPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
+    height: 42,
+    paddingHorizontal: 18,
+    borderRadius: 21,
   },
-  // Same width on both sides of the jar, so it stays centred.
-  jarSide: {
-    width: 56,
-    alignItems: 'center',
-    marginHorizontal: 4,
-  },
-  // "Edit your money": a gold circle with a pencil, label underneath
-  addMoney: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  // Add money, the everyday one: a gold pill inset in the capsule
+  actionPillMain: {
     backgroundColor: c.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingLeft: 14,
   },
-  addMoneyText: {
-    color: c.ink,
-    fontSize: 11,
+  actionText: {
+    color: c.heroText,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  actionTextMain: {
+    color: c.hero,
+  },
+  decidedCount: {
+    color: c.stone,
+    fontSize: 13,
     fontWeight: '600',
-    textAlign: 'center',
-    marginTop: 6,
   },
   jarText: {
     alignItems: 'center',
     marginTop: 16,
+    userSelect: 'none', // web: quick taps on ⇄ don't select the text around it
   },
   jarPercent: {
     color: c.ink,
     fontSize: 44,
+    lineHeight: 52,
     fontWeight: '800',
+  },
+  // With ⇄: a fixed-width box, so switching 90% ↔ €43.00 moves neither the number's
+  // centre nor the button. (A very long amount shrinks to fit on phones.)
+  jarNumberFixed: {
+    width: 210,
+    textAlign: 'center',
   },
   jarPercentOver: {
     color: c.error,
+  },
+  // The big number with ⇄ beside it (and an equal spacer on the other side, so the number
+  // stays centred)
+  jarNumberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  swapSpacer: {
+    width: 32,
+  },
+  // Just the icon, no circle behind it
+  swapButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    outlineStyle: 'none', // web: no focus box after a tap
   },
   jarCaption: {
     color: c.stone,
     fontSize: 14,
     marginTop: 2,
   },
-  // Percentage / Amount pill tabs under the jar's number
-  viewTabs: {
+  // Free to spend · set aside for subscriptions (in the ⓘ bubble)
+  reservedList: {
+    gap: 4,
+    marginTop: 8,
+  },
+  reservedItem: {
     flexDirection: 'row',
-    backgroundColor: c.card,
-    borderWidth: 1,
-    borderColor: c.border,
-    borderRadius: 999,
-    padding: 3,
-    marginTop: 12,
+    alignItems: 'center',
+    gap: 6,
   },
-  viewTab: {
-    paddingVertical: 6,
-    paddingHorizontal: 16,
-    borderRadius: 999,
+  reservedDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
   },
-  viewTabActive: {
-    backgroundColor: c.ink,
+  freeText: {
+    flexShrink: 1,
+    color: c.ink,
+    fontSize: 13,
+    fontWeight: '700',
   },
-  viewTabText: {
+  freeTextNone: {
+    color: c.error,
+  },
+  reservedText: {
+    flexShrink: 1,
     color: c.stone,
     fontSize: 13,
-    fontWeight: '600',
-  },
-  viewTabTextActive: {
-    color: c.ivory,
-    fontWeight: '700',
   },
   // "Set a monthly budget" under the jar, until one is set
   budgetLink: {
@@ -775,19 +935,21 @@ const useStyles = makeStyles((c) => ({
     marginTop: 12,
   },
 
-  // Savings jar card
-  savingsCard: {
+  // Ask Paya card
+  // Ask Paya: a dark feature card (like Your account), so it stands apart from the gold jar
+  // above it; the gold is kept for the icon and the arrow.
+  assistantCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: c.accentSoft,
+    backgroundColor: c.hero,
     borderWidth: 1,
-    borderColor: c.accent,
+    borderColor: c.heroBorder,
     borderRadius: 18,
     paddingVertical: 14,
     paddingHorizontal: 14,
-    marginTop: 16,
+    marginTop: 28,
   },
-  savingsIcon: {
+  assistantIcon: {
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -796,21 +958,15 @@ const useStyles = makeStyles((c) => ({
     justifyContent: 'center',
     marginRight: 14,
   },
-  savingsTitle: {
-    color: c.ink,
+  assistantTitle: {
+    color: c.heroText,
     fontSize: 15,
     fontWeight: '700',
   },
-  savingsSub: {
-    color: c.stone,
+  assistantSub: {
+    color: c.heroMuted,
     fontSize: 12,
     marginTop: 2,
-  },
-  savingsAmount: {
-    color: c.ink,
-    fontSize: 20,
-    fontWeight: '800',
-    marginLeft: 10,
   },
 
   // Sections

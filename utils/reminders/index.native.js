@@ -86,13 +86,14 @@ export function syncReminders(subscriptions, enabled) {
   return queue
 }
 
-// Calls `handler(subscriptionId)` when the user taps a reminder (also after a cold start).
+// Calls `handler(subscriptionId, data)` when the user taps a reminder (also after a cold
+// start). `data.decide`: the payment-day "Paid, keep or cancel?" notification.
 export function onReminderTap(handler) {
   const handle = (response) => {
     if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return
-    const id = response.notification.request.content.data?.subscriptionId
+    const data = response.notification.request.content.data ?? {}
     Notifications.clearLastNotificationResponseAsync?.().catch(() => {})
-    if (typeof id === 'string') handler(id)
+    if (typeof data.subscriptionId === 'string') handler(data.subscriptionId, data)
   }
   Notifications.getLastNotificationResponseAsync().then(handle).catch(() => {})
   const subscription = Notifications.addNotificationResponseReceivedListener(handle)

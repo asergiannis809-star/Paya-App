@@ -4,11 +4,13 @@ import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { makeStyles, useTheme } from '../context/ThemeContext'
 import { useT } from '../context/LanguageContext'
+import useUserSettings from '../hooks/useUserSettings'
 import { TAB_BAR_HEIGHT, TAB_BAR_SIDE, useTabBarBottom } from '../constants/layout'
 import AddSheet from './AddSheet'
 
-// The + sits right after this tab (Calendar · Home · + · Settings).
-const ADD_AFTER = 'home'
+// The + sits next to this tab: after it (Calendar · Home · + · Settings) or, with
+// Settings → Add button position set to 'left', before it (Calendar · + · Home · Settings).
+const ADD_NEXT_TO = 'home'
 
 /**
  * Floating, pill-shaped tab bar with icons only, drawn by hand so the icons are spread
@@ -31,6 +33,8 @@ export default function PillTabBar({
   const { t } = useT()
   const bottom = useTabBarBottom()
   const [addOpen, setAddOpen] = useState(false)
+  const { settings } = useUserSettings()
+  const addOnLeft = settings.addButtonSide === 'left'
 
   const openAdd = (route) => {
     setAddOpen(false)
@@ -74,6 +78,7 @@ export default function PillTabBar({
 
         return (
           <Fragment key={route.key}>
+          {route.name === ADD_NEXT_TO && addOnLeft && addButton}
           <Pressable
             onPress={onPress}
             onLongPress={onLongPress}
@@ -84,7 +89,7 @@ export default function PillTabBar({
           >
             {options.tabBarIcon?.({ focused, color, size: 26 })}
           </Pressable>
-          {route.name === ADD_AFTER && addButton}
+          {route.name === ADD_NEXT_TO && !addOnLeft && addButton}
           </Fragment>
         )
       })}

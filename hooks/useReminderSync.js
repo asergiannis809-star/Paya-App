@@ -20,6 +20,13 @@ export default function useReminderSync() {
     return () => clearTimeout(id)
   }, [subscriptions, settings.remindersEnabled, lang, loading, loaded])
 
-  // Tapping a reminder opens that subscription.
-  useEffect(() => onReminderTap((id) => router.push(`/edit-subscription/${id}`)), [])
+  // Tapping a reminder opens that subscription; the payment-day one opens Home, where the
+  // payment's card asks Paid / Keep / Later / Cancel.
+  useEffect(
+    () =>
+      onReminderTap((id, data) =>
+        data?.decide ? router.navigate('/home') : router.push(`/edit-subscription/${id}`)
+      ),
+    []
+  )
 }

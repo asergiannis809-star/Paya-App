@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   remindersEnabled: true,
   darkMode: false,
   soundsEnabled: true, // coin clinks on the Home jar
+  addButtonSide: 'right', // the + in the tab bar: 'right' of Home (Home · +) or 'left' (+ · Home)
   monthlyBudget: null, // { amount, currency } or null; the Home jar fills against it
   budgetMode: 'fixed', // 'fixed': monthlyBudget + income; 'income': only the income logged
   periodStartDay: 1, // budget periods start on this day of the month (1–28)

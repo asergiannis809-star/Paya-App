@@ -14,6 +14,25 @@ service cloud.firestore {
       match /transactions/{transactionId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      // Ask Paya chats (assistantChats: what the app shows; assistantApi: the full AI
+      // conversation) and the daily message count. Only the askPaya Cloud Function writes
+      // them (it bypasses these rules); the user can read them and delete them.
+      // The app may also update `display` alone: the status of a change card after the user
+      // taps Confirm or Cancel (utils/assistantActions.js).
+      match /assistantChats/{chatId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+        allow update: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['display'])
+          && request.resource.data.display is list
+          && request.resource.data.display.size() == resource.data.display.size();
+      }
+      match /assistantApi/{chatId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+      }
+      match /assistantUsage/{day} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+      }
     }
 
     // Anonymous "why are you leaving?" answers, saved just before an account is deleted.

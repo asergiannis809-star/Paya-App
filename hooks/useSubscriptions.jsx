@@ -57,6 +57,10 @@ const toSubscription = (snap) => {
     // `statusChangedAt`: when it was last paused, cancelled or resumed (null if never).
     status: ['paused', 'cancelled'].includes(data.status) ? data.status : 'active',
     statusChangedAt: toDate(data.statusChangedAt),
+    // "Keep" on a payment card: happy with it, so no payment cards for it until this day.
+    keptUntil: toDate(data.keptUntil),
+    // Last day of the free trial (null if none); shown on the calendar.
+    trialEndsAt: data.trialEndsAt ? startOfDay(toDate(data.trialEndsAt)) : null,
     // Missing on older docs → no reminder.
     reminder: data.reminder?.enabled
       ? { enabled: true, daysBefore: Number(data.reminder.daysBefore) || 0 }

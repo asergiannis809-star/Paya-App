@@ -14,9 +14,16 @@ export const setDeletingAccount = (value) => {
 const BATCH_SIZE = 400 // Firestore allows up to 500 writes per batch
 
 // Deletes everything stored for a user: their subscriptions, their transactions (expenses,
-// income, subscription payments, savings) and their profile with its settings.
+// income, subscription payments, savings), their Ask Paya chats and their profile with its
+// settings.
 export async function deleteUserData(uid) {
-  for (const name of ['subscriptions', 'transactions']) {
+  for (const name of [
+    'subscriptions',
+    'transactions',
+    'assistantChats',
+    'assistantApi',
+    'assistantUsage',
+  ]) {
     const snapshot = await getDocs(collection(db, 'users', uid, name))
     for (let i = 0; i < snapshot.docs.length; i += BATCH_SIZE) {
       const batch = writeBatch(db)

@@ -21,6 +21,7 @@ import { currencySymbol } from '../utils/subscriptions'
  * - `initialAmount`: the amount filled in when the sheet opens (empty when null).
  * - `saveLabel`; `onSave(amount)`: saves; may throw (the sheet stays open and shows the error).
  * - `removeLabel` + `onRemove()`: optional red button under Save.
+ * - `linkLabel` + `onLink()`: optional quiet link at the bottom; closes the sheet, then calls it.
  * An action that returns `false` (e.g. a cancelled confirmation) leaves the sheet open.
  */
 export default function AmountSheet({
@@ -34,6 +35,8 @@ export default function AmountSheet({
   onSave,
   removeLabel,
   onRemove,
+  linkLabel,
+  onLink,
   onClose,
 }) {
   const { colors } = useTheme()
@@ -119,6 +122,20 @@ export default function AmountSheet({
               style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
             >
               <Text style={styles.removeText}>{removeLabel}</Text>
+            </Pressable>
+          )}
+
+          {!!onLink && (
+            <Pressable
+              onPress={() => {
+                onClose()
+                onLink()
+              }}
+              disabled={busy}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.link, pressed && styles.pressed]}
+            >
+              <Text style={styles.linkText}>{linkLabel}</Text>
             </Pressable>
           )}
         </SafeAreaView>
@@ -218,6 +235,17 @@ const useStyles = makeStyles((c) => ({
     color: c.error,
     fontSize: 15,
     fontWeight: '600',
+  },
+  link: {
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  linkText: {
+    color: c.stone,
+    fontSize: 14,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
   },
   pressed: {
     opacity: 0.7,

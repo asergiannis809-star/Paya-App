@@ -1,4 +1,5 @@
 import { ActivityIndicator, View } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Stack } from 'expo-router'
 import { AuthProvider, useAuth } from '../context/AuthContext'
 import { ThemeProvider, useTheme } from '../context/ThemeContext'
@@ -8,22 +9,25 @@ import useUserSettings, { SettingsProvider } from '../hooks/useUserSettings'
 import { SubscriptionsProvider } from '../hooks/useSubscriptions'
 import { TransactionsProvider } from '../hooks/useTransactions'
 
-// The root layout wraps every screen in the app folder.
+// The root layout wraps every screen in the app folder. GestureHandlerRootView lets
+// gestures (e.g. swiping between months on the Calendar) work anywhere in the app.
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <SettingsProvider>
-        <SubscriptionsProvider>
-          <TransactionsProvider>
-            <ThemeProvider>
-              <LanguageProvider>
-                <RootNavigator />
-              </LanguageProvider>
-            </ThemeProvider>
-          </TransactionsProvider>
-        </SubscriptionsProvider>
-      </SettingsProvider>
-    </AuthProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <AuthProvider>
+        <SettingsProvider>
+          <SubscriptionsProvider>
+            <TransactionsProvider>
+              <ThemeProvider>
+                <LanguageProvider>
+                  <RootNavigator />
+                </LanguageProvider>
+              </ThemeProvider>
+            </TransactionsProvider>
+          </SubscriptionsProvider>
+        </SettingsProvider>
+      </AuthProvider>
+    </GestureHandlerRootView>
   )
 }
 

@@ -7,6 +7,7 @@ import {
   initializeAuth,
 } from 'firebase/auth'
 import { getFirestore } from 'firebase/firestore'
+import { getFunctions } from 'firebase/functions'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
 // Values come from .env.local (see .env.example).
@@ -35,3 +36,6 @@ export const auth = isFirstInit
   : getAuth(app)
 
 export const db = getFirestore(app)
+
+// Cloud Functions (functions/ folder). Same region as they're deployed to.
+export const functions = getFunctions(app, 'europe-west1')
